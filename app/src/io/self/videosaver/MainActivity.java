@@ -35,8 +35,9 @@ import java.io.InputStream;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
-/** 存片 v0.3.3：仿 iOS 浅玻璃 + scrim 分层；壁纸/模糊收进底部设置面板。 */
+/** 存片 v0.5.5：仿 iOS 浅玻璃 + scrim 分层；壁纸/模糊收进底部设置面板。 */
 public class MainActivity extends Activity {
 
     private static final int REQ_WALLPAPER = 41;
@@ -51,6 +52,8 @@ public class MainActivity extends Activity {
     private int mDlTotal, mDlDone, mDlFailed, mDlActive;
     private float mBlurPx = 40f;
     private static final Parser[] PARSERS = { new DouyinParser(), new BiliParser() };
+    /** 解析请求序号：只认最后一次请求的回调，旧请求的结果直接丢弃（否则慢请求会覆盖新结果）。 */
+    private final AtomicInteger mParseSeq = new AtomicInteger();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -289,6 +292,7 @@ public class MainActivity extends Activity {
     // ---------- 解析流程 ----------
 
     private void parseAsync(final String text) {
+        final int seq = mParseSeq.incrementAndGet();
         mResults.removeAllViews();
         resetDlSummary();
         LinearLayout loading = groupContainer();
@@ -319,6 +323,12 @@ public class MainActivity extends Activity {
             final Parser.ParseResult fr = r;
             final String ferr = err;
             runOnUiThread(new Runnable() { @Override public void run() {
+                // 已经有更新的解析请求在跑：这次是旧结果，直接丢弃。
+                // 否则慢的旧请求后到会清掉新结果，历史里还会多塞一条用户已经不想要的链接。
+                if (seq != mParseSeq.get()) {
+                    Log.i(TAG, "PARSE_STALE seq=" + seq);
+                    return;
+                }
                 mResults.removeAllViews();
                 if (fr != null) {
                     Log.i(TAG, "PARSE_OK platform=" + fr.platform + " items=" + fr.items.size()
@@ -551,11 +561,13 @@ public class MainActivity extends Activity {
         root.addView(bar, matchWrap());
 
         final int[] cur = { startIdx };
+        /** 预览切图序号：只认最后一次加载的结果，否则快速翻图会显示回上一张。 */
+        final AtomicInteger pseq = new AtomicInteger();
         prev.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { if (cur[0] > 0) showPreviewAt(big, counter, imgs, --cur[0]); }
+            @Override public void onClick(View v) { if (cur[0] > 0) showPreviewAt(big, counter, imgs, --cur[0], pseq); }
         });
         next.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { if (cur[0] < imgs.size() - 1) showPreviewAt(big, counter, imgs, ++cur[0]); }
+            @Override public void onClick(View v) { if (cur[0] < imgs.size() - 1) showPreviewAt(big, counter, imgs, ++cur[0], pseq); }
         });
         save.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { downloadDirectAsync(r.title, imgs.get(cur[0]), save); }
@@ -569,20 +581,22 @@ public class MainActivity extends Activity {
                 if (e.getAction() == android.view.MotionEvent.ACTION_DOWN) downX[0] = e.getX();
                 else if (e.getAction() == android.view.MotionEvent.ACTION_UP) {
                     float dx = e.getX() - downX[0];
-                    if (dx < -dp(50) && cur[0] < imgs.size() - 1) showPreviewAt(big, counter, imgs, ++cur[0]);
-                    else if (dx > dp(50) && cur[0] > 0) showPreviewAt(big, counter, imgs, --cur[0]);
+                    if (dx < -dp(50) && cur[0] < imgs.size() - 1) showPreviewAt(big, counter, imgs, ++cur[0], pseq);
+                    else if (dx > dp(50) && cur[0] > 0) showPreviewAt(big, counter, imgs, --cur[0], pseq);
                 }
                 return true;
             }
         });
-        showPreviewAt(big, counter, imgs, cur[0]);
+        showPreviewAt(big, counter, imgs, cur[0], pseq);
         d.setContentView(root);
         d.show();
     }
 
     private void showPreviewAt(final ImageView iv, final TextView counter,
-                               final java.util.List<Parser.MediaItem> imgs, final int idx) {
+                               final java.util.List<Parser.MediaItem> imgs, final int idx,
+                               final AtomicInteger seq) {
         counter.setText((idx + 1) + " / " + imgs.size());
+        final int my = seq.incrementAndGet();
         final Parser.MediaItem mi = imgs.get(idx);
         new Thread(new Runnable() { @Override public void run() {
             try {
@@ -590,7 +604,14 @@ public class MainActivity extends Activity {
                 h.put("User-Agent", Http.MOBILE_UA);
                 if (mi.referer != null) h.put("Referer", mi.referer);
                 final Bitmap b = Http.fetchBitmap(mi.url, h, 0);
-                if (b != null) runOnUiThread(new Runnable() { @Override public void run() { iv.setImageBitmap(b); }});
+                if (b != null) runOnUiThread(new Runnable() { @Override public void run() {
+                    // 用户已经切到别的图了：这次加载结果过期，丢弃，否则会闪回上一张
+                    if (my != seq.get()) {
+                        Log.i(TAG, "PREVIEW_STALE seq=" + my);
+                        return;
+                    }
+                    iv.setImageBitmap(b);
+                }});
             } catch (Exception e) {
                 Log.i(TAG, "PREVIEW_FAIL " + (e.getMessage() != null ? e.getMessage() : e));
             }
@@ -874,19 +895,37 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 29) {
             cv.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
                     Environment.DIRECTORY_DOWNLOADS + "/存片");
+            // 两阶段写：先 IS_PENDING 藏起来，写完再发布（0）。
+            // 不这样做，条目在写完前就对外可见，图库/媒体扫描器可能索引到 0 字节或半截文件。
+            cv.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1);
         }
         Uri uri = getContentResolver().insert(
                 android.provider.MediaStore.Files.getContentUri("external"), cv);
         if (uri == null) throw new Exception("MediaStore 插入失败");
-        InputStream in = new java.io.FileInputStream(src);
-        java.io.OutputStream os = getContentResolver().openOutputStream(uri);
         try {
-            byte[] buf = new byte[16384];
-            int n;
-            while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
-        } finally {
-            try { in.close(); } catch (Exception ignored) {}
-            if (os != null) try { os.close(); } catch (Exception ignored) {}
+            InputStream in = new java.io.FileInputStream(src);
+            java.io.OutputStream os = getContentResolver().openOutputStream(uri);
+            if (os == null) {
+                try { in.close(); } catch (Exception ignored) {}
+                throw new Exception("MediaStore 打开输出流失败");
+            }
+            try {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+            } finally {
+                try { in.close(); } catch (Exception ignored) {}
+                try { os.close(); } catch (Exception ignored) {}
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                android.content.ContentValues done = new android.content.ContentValues();
+                done.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0);
+                getContentResolver().update(uri, done, null, null);
+            }
+        } catch (Exception e) {
+            // 写失败要撤掉这个条目，否则图库里留一条 0 字节 / 半截文件
+            try { getContentResolver().delete(uri, null, null); } catch (Exception ignored) {}
+            throw e;
         }
     }
 
@@ -922,7 +961,9 @@ public class MainActivity extends Activity {
             ic.setTextColor(getColor(R.color.text_primary));
             LinearLayout.LayoutParams iclp = new LinearLayout.LayoutParams(dp(30), dp(30));
             iclp.rightMargin = dp(11);
-            mHistory.addView(ic, iclp);
+            // 平台标签要放进这一行（row 是横排）。直接 addView 到 mHistory（竖排）会独占一行，
+            // 而且点击监听只挂在 row 上，标签点了没反应。
+            row.addView(ic, iclp);
 
             TextView tx = new TextView(this);
             tx.setText(shorten(link, 40));

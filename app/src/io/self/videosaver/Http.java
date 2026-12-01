@@ -17,6 +17,9 @@ import java.util.zip.GZIPInputStream;
 /** 极简 HTTP 工具：只做 GET/POST + 手动跟随重定向 + 收 Set-Cookie。 */
 public final class Http {
 
+    /** Bitmap 像素预算：解码后不超过这个像素数（4M px ≈ 16MB ARGB_8888），防止大图整张解码把内存打爆。 */
+    private static final long MAX_PIXELS = 4L * 1024 * 1024;
+
     public static final String MOBILE_UA =
             "Mozilla/5.0 (Linux; Android 14; PLQ110) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
 
@@ -92,6 +95,7 @@ public final class Http {
             HttpURLConnection c = null;
             InputStream in = null;
             OutputStream os = null;
+            boolean offsetReset = false;   // 416 已把偏移清零，catch 里不能再用磁盘旧长度覆盖回去
             try {
                 Map<String, String> h = new HashMap<String, String>();
                 if (headers != null) h.putAll(headers);
@@ -100,6 +104,7 @@ public final class Http {
                 int code = c.getResponseCode();
                 if (code == 416) {           // 偏移越界（文件已完整）：从头重来
                     committed = 0;
+                    offsetReset = true;
                     throw new IOException("HTTP 416 Range 越界");
                 }
                 if (code >= 400) throw new IOException("HTTP " + code);
@@ -128,7 +133,8 @@ public final class Http {
                 return done;
             } catch (IOException e) {
                 last = e;
-                committed = dest.exists() ? dest.length() : 0;
+                // 416 已经把偏移清零了：这里若再按磁盘长度回填，等于没重置 → 下次还是同一个 Range 又 416
+                if (!offsetReset) committed = dest.exists() ? dest.length() : 0;
                 if (attempt < 2) {
                     // 抖动退避：避免弱网下重试撞在同一拥塞时刻
                     try { Thread.sleep(300 + (long) (Math.random() * 500) + attempt * 700); }
@@ -178,7 +184,8 @@ public final class Http {
     public static String mp4Size(byte[] b) {
         if (b == null) return null;
         // ftyp 兼容列表里第一个 "avc1" 不是 box，需跳过；找到多个时取宽高都合理的
-        for (int i = 0; i + 36 <= b.length; i++) {
+        // i 从 4 起：下面要回读 b[i-4] 取 box size，i<4 会读到负下标越界
+        for (int i = 4; i + 36 <= b.length; i++) {
             boolean codec = (b[i] == 'a' && b[i + 1] == 'v' && b[i + 2] == 'c' && b[i + 3] == '1')
                     || (b[i] == 'h' && b[i + 1] == 'e' && b[i + 2] == 'v' && b[i + 3] == '1')
                     || (b[i] == 'h' && b[i + 1] == 'v' && b[i + 2] == 'c' && b[i + 3] == '1')
@@ -211,15 +218,21 @@ public final class Http {
                 bos.write(buf, 0, n);
             }
             byte[] data = bos.toByteArray();
-            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            // 先只解头部拿原始尺寸，再决定采样率：
+            //  reqSize>0（缩略图）按目标边长缩；reqSize==0（全屏预览）也必须有像素预算，
+            //  否则原图整张解码（抖音图集 1080x1440 起单张就 6MB+），连翻多张内存压力大。
+            android.graphics.BitmapFactory.Options b = new android.graphics.BitmapFactory.Options();
+            b.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length, b);
+            int sample = 1;
             if (reqSize > 0) {
-                o.inJustDecodeBounds = true;
-                android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length, o);
-                int side = Math.max(o.outWidth, o.outHeight);
-                int sample = side > reqSize ? Math.max(1, side / reqSize) : 1;
-                o = new android.graphics.BitmapFactory.Options();
-                o.inSampleSize = sample;
+                int side = Math.max(b.outWidth, b.outHeight);
+                if (side > reqSize) sample = Math.max(1, side / reqSize);
             }
+            long px = (long) b.outWidth * (long) b.outHeight;
+            while (px > 0 && px / ((long) sample * sample) > MAX_PIXELS) sample *= 2;
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inSampleSize = sample;
             return android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length, o);
         } finally {
             try { if (in != null) in.close(); } catch (IOException ignored) {}

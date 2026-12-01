@@ -10,13 +10,13 @@
 - 图片缩略图网格，点开全屏、左右滑动切换
 - 「存文案到便签」：把作品文案通过系统分享交给便签 / 备忘录 App
 - 跟随系统深浅色：日间浅色玻璃，夜间暗色
-- 纯 Java 实现，APK 约 94KB
+- 纯 Java 实现，APK 约 98KB
 
 ## 下载
 
 到 [Releases 页面](https://github.com/eventide0/cunpian-videosaver/releases) 下载最新版本的 APK 安装即可。Android 8.0 以上。
 
-当前版本：v0.5.4。也可直接下载 [apk/cunpian-v0.5.4.apk](apk/cunpian-v0.5.4.apk)。APK 为 debug 签名，仅供个人使用。
+当前版本：v0.5.5。也可直接下载 [apk/cunpian-v0.5.5.apk](apk/cunpian-v0.5.5.apk)。APK 为 debug 签名，仅供个人使用。
 
 ## 构建
 
@@ -24,7 +24,8 @@
 
 ```powershell
 $env:ANDROID_SDK_ROOT = "你的 Android SDK 路径"
-powershell -File app/build.ps1 -Install
+# 必须用 pwsh 7（PowerShell 5.1 在 Stop 模式下会把原生命令的 stderr 当终止错误）
+pwsh -File app/build.ps1 -Install
 ```
 
 `-Install` 表示装到当前连接的设备。签名密钥缺失时，构建脚本会自动用 `keytool` 生成 debug keystore。
