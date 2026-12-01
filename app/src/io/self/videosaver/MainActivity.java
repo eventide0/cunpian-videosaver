@@ -26,6 +26,7 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -46,6 +47,7 @@ public class MainActivity extends Activity {
     private EditText mInput;
     private LinearLayout mResults;
     private LinearLayout mHistory;
+    private ScrollView mHistoryScroll;
     private ImageView mWall;
     private TextView mDlSummary;
     // 下载队列统计（仅统计当前结果区点过的下载）
@@ -77,6 +79,16 @@ public class MainActivity extends Activity {
         mInput = findViewById(R.id.input);
         mResults = findViewById(R.id.results);
         mHistory = findViewById(R.id.history);
+        mHistoryScroll = findViewById(R.id.history_scroll);
+        // 历史面板高度自适应（见 fitHistoryPanel）：布局变化后按内容高度收紧
+        if (mHistoryScroll != null) {
+            mHistoryScroll.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override public void onLayoutChange(View v, int l, int t, int r, int b,
+                                                     int ol, int ot, int or, int ob) {
+                    fitHistoryPanel();
+                }
+            });
+        }
         mWall = findViewById(R.id.wall);
         mDlSummary = findViewById(R.id.dl_summary);
 
@@ -929,7 +941,35 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * 历史面板高度自适应：
+     *  - 内容比可视区矮 → 把面板收紧到内容高度，不留一大块空玻璃；
+     *  - 内容比可视区高 → 保持占满、靠内部滚动。
+     * 圆角玻璃框画在 ScrollView 上（固定不动的框），所以滚动时四角不会跑掉。
+     * 只在需要变矮时改，不会来回抖（改完高度 == 内容高度，再进来条件不成立）。
+     */
+    private void fitHistoryPanel() {
+        if (mHistoryScroll == null || mHistory == null) return;
+        int viewH = mHistoryScroll.getHeight();
+        int contentH = mHistory.getHeight();
+        if (viewH <= 0 || contentH <= 0 || contentH >= viewH) return;
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) mHistoryScroll.getLayoutParams();
+        if (lp.height == contentH && lp.weight == 0f) return;
+        lp.height = contentH;
+        lp.weight = 0f;
+        mHistoryScroll.setLayoutParams(lp);
+    }
+
     private void renderHistory() {
+        // 先恢复成"占满剩余空间"，量出真实可视区高度后再按内容收紧
+        if (mHistoryScroll != null) {
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) mHistoryScroll.getLayoutParams();
+            if (lp.height != 0 || lp.weight != 0.8f) {
+                lp.height = 0;
+                lp.weight = 0.8f;
+                mHistoryScroll.setLayoutParams(lp);
+            }
+        }
         mHistory.removeAllViews();
         List<String> links = History.get(this);
         if (links.isEmpty()) {
@@ -984,6 +1024,10 @@ public class MainActivity extends Activity {
                 }
             });
             mHistory.addView(row, matchWrap());
+        }
+        // 内容高度要等布局完才知道，post 一下再收
+        if (mHistoryScroll != null) {
+            mHistoryScroll.post(new Runnable() { @Override public void run() { fitHistoryPanel(); }});
         }
     }
 

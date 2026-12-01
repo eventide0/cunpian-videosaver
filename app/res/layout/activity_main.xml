@@ -206,21 +206,26 @@
             android:textColor="@color/text_tertiary"/>
 
         <!-- 历史区封顶：旧版 wrap_content 会被超长口令撑到近 1900px，把 weight=1 的结果区压成 0。
-             改 weight 分配 + 内部滚动，保证结果区恒有空间。 -->
+             改 weight 分配 + 内部滚动，保证结果区恒有空间。
+             圆角玻璃框要画在 ScrollView（不动的框）上，不能画在里面的内容上：
+             画在内容上时，一滚动顶部圆角就滚出可视区，面板变成方的。
+             clipToOutline 让滚动内容不会溢出圆角。 -->
         <ScrollView
+            android:id="@+id/history_scroll"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="0.8"
             android:layout_marginTop="2dp"
             android:scrollbars="none"
-            android:fillViewport="false">
+            android:fillViewport="false"
+            android:background="@drawable/mat_group"
+            android:clipToOutline="true">
 
             <LinearLayout
                 android:id="@+id/history"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:background="@drawable/mat_group"/>
+                android:orientation="vertical"/>
         </ScrollView>
     </LinearLayout>
 </FrameLayout>

@@ -17,7 +17,8 @@
     <!-- 玻璃面板：白底 + 白描边 + 高光 -->
     <color name="glass_fill">#66FFFFFF</color>
     <color name="glass_stroke">#66FFFFFF</color>
-    <color name="glass_highlight">#FFFFFFFF</color>
+    <!-- 高光条：日间面板本身就是白的，这里必须半透明。全不透明的 #FFFFFFFF 会变成一条刺眼的硬白线。 -->
+    <color name="glass_highlight">#4DFFFFFF</color>
     <color name="glass_shadow">#1A000000</color>
     <color name="glass_input_fill">#59FFFFFF</color>
     <color name="glass_input_stroke">#4DFFFFFF</color>
