@@ -26,7 +26,7 @@
     <color name="glass_ghost_fill">#33000000</color>
     <color name="sheet_fill">#C2131723</color>
     <!-- 顶部提示条（夜间）：深玻璃 -->
-    <color name="notice_fill">#F2131723</color>
+    <color name="notice_fill">#14FFFFFF</color>
     <color name="ripple_tint">#33FFFFFF</color>
     <color name="scrim_top">#8C000000</color>
     <color name="scrim_bottom">#B3000000</color>

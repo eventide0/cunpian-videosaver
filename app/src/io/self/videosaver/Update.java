@@ -39,7 +39,8 @@ public final class Update {
     /** 一次检查的结果。 */
     public static final class Info {
         public String version = "";
-        public String notes = "";
+        public String notes = "";       // 手写的一句摘要（发布说明第一行）
+        public String notesFull = "";   // 完整说明（详情弹层用，已去掉 markdown 符号）
         public String apkUrl = "";
         public long size;
         public String source = "";
@@ -88,7 +89,10 @@ public final class Update {
                 Info info = new Info();
                 String v = lines[0].trim();
                 info.version = v.startsWith("v") ? v.substring(1) : v;
-                if (lines.length > 1) info.notes = firstLine(lines[1]);
+                if (lines.length > 1) {
+                    info.notes = firstLine(lines[1]);
+                    info.notesFull = cleanBody(lines[1]);
+                }
                 info.apkUrl = base + "/cunpian-latest.apk";
                 return info;
             }
@@ -107,7 +111,9 @@ public final class Update {
                 Info info = new Info();
                 String tag = o.optString("tag_name", "");
                 info.version = tag.startsWith("v") ? tag.substring(1) : tag;
-                info.notes = firstLine(o.optString("body", ""));
+                String releaseBody = o.optString("body", "");
+                info.notes = firstLine(releaseBody);
+                info.notesFull = cleanBody(releaseBody);
                 JSONArray assets = o.optJSONArray("assets");
                 if (assets != null) {
                     for (int i = 0; i < assets.length(); i++) {
@@ -141,6 +147,43 @@ public final class Update {
                 .trim();
         if (s.matches("^(存片\\s*)?v?\\d+(\\.\\d+)*$")) return "";   // 纯标题行 → 不当说明
         return s;
+    }
+
+    /**
+     * 完整说明去掉 markdown 符号（详情弹层直接显示，别让 ## 和 ** 露出来）。
+     * 同时丢掉对用户没用的部分：markdown 标题行（本次修复/功能/外观/其它）、与弹层标题重复的版本行、
+     * 下载直链、签名方式、依赖与体积这类发布运营信息。只留"改了什么"的条目。
+     */
+    static String cleanBody(String body) {
+        if (body == null) return "";
+        String[] ls = body.split("\n");
+        StringBuilder sb = new StringBuilder();
+        int blank = 0;
+        for (String raw : ls) {
+            String t = raw.trim();
+            if (t.isEmpty()) {
+                blank++;
+                if (blank > 1) continue;
+                sb.append("\n");
+                continue;
+            }
+            blank = 0;
+            if (t.matches("^-{3,}$") || t.matches("^={3,}$")) continue;
+            // markdown 标题（### 本次修复 / **功能** …）整行去掉，只留内容
+            if (t.matches("^#{1,6}\\s+.*") || t.matches("^\\*\\*[^*]+\\*\\*$")) continue;
+            String l = t.replaceAll("^#{1,6}\\s*", "")
+                    .replaceAll("^[-*+]\\s+", "")
+                    .replaceAll("\\*\\*", "")
+                    .replaceAll("`", "")
+                    .trim();
+            if (l.isEmpty()) continue;
+            // 发布运营/内部信息，对用户是废话（先匹配再列表符化，否则匹配不到）
+            if (l.matches("^(存片\\s*v?\\d[\\d.]*.*|下载[:：].*|备用直链.*|仓库[:：].*|APK\\b.*|.*零第三方依赖.*|.*APK 约.*)$")) continue;
+            if (!l.startsWith("· ")) l = "· " + l;
+            if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') sb.append("\n");
+            sb.append(l);
+        }
+        return sb.toString().trim();
     }
 
     // ---------- 版本比较 ----------

@@ -100,7 +100,6 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) {
                 String t = mInput.getText().toString().trim();
                 if (t.isEmpty()) {
-                    Notice.toast(MainActivity.this, "先粘贴视频链接");
                     return;
                 }
                 parseAsync(t);
@@ -119,7 +118,6 @@ public class MainActivity extends Activity {
                         return;
                     }
                 }
-                Notice.toast(MainActivity.this, "剪贴板里没有链接");
             }
         });
 
@@ -129,7 +127,6 @@ public class MainActivity extends Activity {
                 mResults.removeAllViews();
                 resetDlSummary();
                 showEmptyState();
-                Notice.toast(MainActivity.this, "已清空");
             }
         });
         pressScale(findViewById(R.id.btn_clear), 0.94f);
@@ -193,7 +190,6 @@ public class MainActivity extends Activity {
                 new File(getFilesDir(), "wallpaper.jpg").delete();
                 mWall.setImageResource(R.drawable.wall_default);
                 applyGlassBlur(mWall);
-                Notice.toast(MainActivity.this, "已恢复默认壁纸");
                 d.dismiss();
                 return true;
             }
@@ -262,7 +258,6 @@ public class MainActivity extends Activity {
                 bmp.compress(Bitmap.CompressFormat.JPEG, 88, fo);
                 fo.close();
                 setWallBitmap(bmp);
-                Notice.toast(this, "壁纸已更换");
             } catch (Exception e) {
                 Notice.toast(this, "壁纸设置失败：" + e.getMessage());
             }
@@ -438,7 +433,6 @@ public class MainActivity extends Activity {
         noteBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (r.title == null || r.title.isEmpty()) {
-                    Notice.toast(MainActivity.this, "这条没有文案");
                     return;
                 }
                 Intent si = new Intent(Intent.ACTION_SEND);
@@ -579,16 +573,41 @@ showUpdateBanner(fi);
     }
 
     /**
-     * 更新提示：顶部玻璃条（不是系统黑框）。
-     * 文案 = 版本号 + 手写的一句说明（取自发布说明第一行）；右侧「更新」点开浏览器下载直链。
+     * 更新提示：底部胶囊（不推内容、不挡标题、不打断使用）。
+     * 文案 = 「有新版本」+ 版本号（说明留到点开后的详情里看）；点胶囊 → 弹详情。
      */
     private void showUpdateBanner(final Update.Info info) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("有新版本 v").append(info.version);
-        if (info.notes != null && !info.notes.isEmpty()) sb.append(" · ").append(info.notes);
-        Notice.banner(MainActivity.this, sb.toString(), "更新", new Runnable() {
-            @Override public void run() { openUpdateDownload(info); }
+        Notice.capsule(MainActivity.this, "有新版本 v" + info.version, null, new Runnable() {
+            @Override public void run() { showUpdateSheet(info); }
+        }, 20000);
+    }
+
+    /** 更新详情：底部玻璃弹层 —— 这个版本更新了什么 + 「去下载」/「知道了」。 */
+    private void showUpdateSheet(final Update.Info info) {
+        final Dialog d = new Dialog(this);
+        View v = getLayoutInflater().inflate(R.layout.sheet_update, null);
+        d.setContentView(v);
+        Window win = d.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawableResource(android.R.color.transparent);
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            win.setGravity(Gravity.BOTTOM);
+        }
+        TextView title = (TextView) v.findViewById(R.id.upd_title);
+        title.setText("有新版本 v" + info.version);
+        TextView notes = (TextView) v.findViewById(R.id.upd_notes);
+        String body = info.notesFull != null && !info.notesFull.isEmpty() ? info.notesFull : info.notes;
+        notes.setText(body == null || body.isEmpty() ? "（本次发布没有写说明）" : body);
+        v.findViewById(R.id.upd_later).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View vv) { d.dismiss(); }
         });
+        v.findViewById(R.id.upd_dl).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View vv) {
+                d.dismiss();
+                openUpdateDownload(info);
+            }
+        });
+        d.show();
     }
 
     private void openUpdateDownload(final Update.Info info) {
@@ -822,7 +841,6 @@ showUpdateBanner(fi);
             DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
             dm.enqueue(req);
             Log.i(TAG, "DL_ENQUEUE " + fname);
-            Notice.toast(this, "已加入下载队列");
         } catch (Exception e) {
             Notice.toast(this, "下载失败：" + e.getMessage());
         }
@@ -831,7 +849,6 @@ showUpdateBanner(fi);
     /** 视频项“♪音频”：先拉视频到私有缓存 → 纯 Java 提音轨 → 存 m4a 到 Downloads/存片。 */
     private void extractAudioAsync(final String title, final Parser.MediaItem mi, final TextView btn) {
         if (btn != null) dlStart(btn);
-        else Notice.toast(this, "正在提取音频…");
         new Thread(new Runnable() { @Override public void run() {
             File tmpVideo = null, tmpM4a = null;
             final int[] lastPct = { -2 };
@@ -860,7 +877,6 @@ showUpdateBanner(fi);
                 saveMediaToDownloads(tmpM4a, fname, "audio/mp4");
                 runOnUiThread(new Runnable() { @Override public void run() {
                     dlFinish(btn, true, "♪ 已存");
-                    Notice.toast(MainActivity.this, "音频已存到 Downloads/存片");
                 }});
             } catch (final Exception e) {
                 runOnUiThread(new Runnable() { @Override public void run() {
@@ -929,7 +945,6 @@ showUpdateBanner(fi);
     private void downloadDirectAsync(final String title, final Parser.MediaItem mi,
                                      final TextView btn) {
         if (btn != null) dlStart(btn);
-        else Notice.toast(this, "正在下载…");
         new Thread(new Runnable() { @Override public void run() {
             File tmp = null;
             final int[] lastPct = { -2 };
@@ -959,7 +974,6 @@ showUpdateBanner(fi);
                 Log.i(TAG, "DL_OK " + fname + " " + sz + "B");
                 runOnUiThread(new Runnable() { @Override public void run() {
                     dlFinish(btn, true, "✓ 已存");
-                    Notice.toast(MainActivity.this, "已存到 Downloads/存片");
                 }});
             } catch (final Exception e) {
                 Log.i(TAG, "DL_FAIL " + (e.getMessage() != null ? e.getMessage() : e));
