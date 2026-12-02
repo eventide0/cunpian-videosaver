@@ -97,12 +97,9 @@ public class DouyinParser implements Parser {
                 if (uri.startsWith("http://") || uri.startsWith("https://")) {
                     r.items.add(new Parser.MediaItem("音频 原声", uri, "audio", "mp3", null));
                 } else if (!uri.isEmpty()) {
+                    // 只要无水印那一条：带水印的 playwm 口实测更差（多 3 秒片头、只有 720p、码率更低），
+                    // 没人要带水印的版本，摆在结果里反而让人分不清该下哪个。
                     r.items.add(pickBestVideo(uri, video));
-                    // 带水印口兜底（url_list[0]）——仅真视频作品才有意义
-                    String wm = firstOfUrlList(playAddr, "url_list");
-                    if (wm != null) {
-                        r.items.add(new Parser.MediaItem("视频 带水印(备用)", wm, "video", "mp4", null));
-                    }
                 }
             }
         }
