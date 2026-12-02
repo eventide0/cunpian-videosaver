@@ -8,6 +8,7 @@
 - B站：BV 号、b23 短链（单文件 mp4，自动取最高公开档）
 - 每项独立下载，按钮上显示百分比进度，顶部有「已完成 X/Y · 进行中 Z · 失败 F」汇总
 - 图片缩略图网格，点开全屏、左右滑动切换
+- **应用内检查更新**：发现新版直接提示、一键跳浏览器下载安装，不用自己去 GitHub 找
 - 「存文案到便签」：把作品文案通过系统分享交给便签 / 备忘录 App
 - 跟随系统深浅色：日间浅色玻璃，夜间暗色
 - 纯 Java 实现，APK 约 98KB
@@ -16,7 +17,16 @@
 
 到 [Releases 页面](https://github.com/eventide0/cunpian-videosaver/releases) 下载最新版本的 APK 安装即可。Android 8.0 以上。
 
-当前版本：v0.5.8。也可直接下载 [apk/cunpian-v0.5.8.apk](apk/cunpian-v0.5.8.apk)。APK 为 debug 签名，仅供个人使用。
+当前版本：v0.5.9。
+
+| 用途 | 链接 |
+|---|---|
+| 附件直链（国内实测可通，不经过网页） | https://github.com/eventide0/cunpian-videosaver/releases/download/v0.5.9/cunpian-v0.5.9.apk |
+| 仓库内副本 | [apk/cunpian-v0.5.9.apk](apk/cunpian-v0.5.9.apk) |
+
+APK 为 debug 签名，仅供个人使用。**App 内已内置「检查更新」**（设置面板里，或启动时自动检查），发现新版会直接提示、一键跳浏览器下载安装 —— 不用自己去 GitHub 找。
+
+> 国内网络提示：`raw.githubusercontent.com` 直连不通，GitHub 网页版也可能打不开；上表的**附件直链**和 App 内更新走的是 `api.github.com` + `release-assets`，实测都能通（98KB 的包 1 秒内下完）。
 
 ## 构建
 

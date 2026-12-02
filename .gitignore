@@ -18,7 +18,9 @@ docs/开源-解析原理.md
 
 # ===== 构建产物与密钥 =====
 app/build/
-app/debug.keystore
+# 签名密钥与其备份：绝不公开（口令写在 build.ps1 里，泄出去=别人能签"更新"劫持用户手机）
+app/*.keystore*
+*.jks
 *.class
 *.pyc
 __pycache__/

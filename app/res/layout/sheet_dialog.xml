@@ -64,8 +64,7 @@
         android:layout_height="1px"
         android:layout_marginLeft="16dp"
         android:background="#1FFFFFFF"/>
-
-    <!-- 模糊滑杆 -->
+<!-- 模糊滑杆 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -73,12 +72,13 @@
         android:paddingLeft="16dp"
         android:paddingRight="16dp"
         android:paddingTop="12dp"
-        android:paddingBottom="18dp">
+        android:paddingBottom="12dp">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal">
+
             <TextView
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
@@ -86,6 +86,7 @@
                 android:text="玻璃模糊"
                 android:textSize="13sp"
                 android:textColor="@color/text_secondary"/>
+
             <TextView
                 android:id="@+id/blur_val"
                 android:layout_width="wrap_content"
@@ -107,5 +108,48 @@
             android:max="60"
             android:progress="40"
             android:progressDrawable="@drawable/slider_bar"/>
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1px"
+        android:layout_marginLeft="16dp"
+        android:background="#1FFFFFFF"/>
+
+    <!-- 检查更新 -->
+    <LinearLayout
+        android:id="@+id/sheet_check_update"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingLeft="16dp"
+        android:paddingRight="12dp"
+        android:paddingTop="13dp"
+        android:paddingBottom="18dp">
+
+        <TextView
+            android:layout_width="30dp"
+            android:layout_height="30dp"
+            android:gravity="center"
+            android:text="↑"
+            android:textSize="15sp"
+            android:background="@drawable/ic_tile"/>
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:layout_marginLeft="11dp"
+            android:text="检查更新"
+            android:textSize="13.5sp"
+            android:textColor="@color/text_primary"/>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="›"
+            android:textSize="16sp"
+            android:textColor="@color/text_quaternary"/>
     </LinearLayout>
 </LinearLayout>

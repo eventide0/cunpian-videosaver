@@ -143,6 +143,11 @@ public class MainActivity extends Activity {
         showEmptyState();
 
         handleShareIntent(getIntent());
+
+        // 启动后静默查一次更新（只有发现新版才提示，不打扰）
+        findViewById(android.R.id.content).postDelayed(new Runnable() {
+            @Override public void run() { checkUpdate(false); }
+        }, 2500);
     }
 
     /** App 已在前台时再次分享走这里（Manifest 设了 singleTop），否则第二次分享不触发解析。 */
@@ -193,6 +198,17 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
+
+        // 检查更新：走浏览器下载+安装（不申请安装权限，用户零门槛）
+        View upd = v.findViewById(R.id.sheet_check_update);
+        if (upd != null) {
+            upd.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View vv) {
+                    d.dismiss();
+                    checkUpdate(true);
+                }
+            });
+        }
 
         final TextView blurVal = (TextView) v.findViewById(R.id.blur_val);
         final ProgressBar seek = (ProgressBar) v.findViewById(R.id.blur_seek);
@@ -531,6 +547,73 @@ public class MainActivity extends Activity {
                 Log.i(TAG, "THUMB_FAIL " + (e.getMessage() != null ? e.getMessage() : e));
             }
         }}).start();
+    }
+
+    /**
+     * 检查更新。
+     * manual=true：无论如何给用户一个明确结果（已是最新 / 检查失败 / 有新版弹窗）。
+     * manual=false：只有发现新版才提示（启动时的静默检查，不打扰）。
+     */
+    private void checkUpdate(final boolean manual) {
+        final String installed = installedVersion();
+        new Thread(new Runnable() { @Override public void run() {
+            Update.Info info = null;
+            String err = null;
+            try {
+                info = Update.check(installed);
+            } catch (Exception e) {
+                err = e.getMessage() != null ? e.getMessage() : e.toString();
+            }
+            final Update.Info fi = info;
+            final String fe = err;
+            runOnUiThread(new Runnable() { @Override public void run() {
+                if (fi == null) {
+                    if (manual) {
+                        Toast.makeText(MainActivity.this,
+                                fe != null ? ("检查失败：" + fe) : "已是最新版本",
+                                Toast.LENGTH_LONG).show();
+                    }
+                    return;
+                }
+                showUpdateDialog(fi);
+            }});
+        }}).start();
+    }
+
+    private void showUpdateDialog(final Update.Info info) {
+        String notes = info.notes == null ? "" : info.notes.trim();
+        if (notes.length() > 240) notes = notes.substring(0, 240) + "…";
+        StringBuilder msg = new StringBuilder();
+        if (!notes.isEmpty()) msg.append(notes).append("\n\n");
+        msg.append("来源：").append(info.source);
+        if (info.size > 0) msg.append("　大小：").append(info.size / 1024).append(" KB");
+        msg.append("\n\n点「去下载」会用浏览器下载并拉起系统安装器（不装未知应用的授权在浏览器那边）。");
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("发现新版本 v" + info.version)
+                .setMessage(msg.toString())
+                .setPositiveButton("去下载", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface dlg, int which) {
+                        try {
+                            Intent it = new Intent(Intent.ACTION_VIEW, Uri.parse(info.apkUrl));
+                            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(it);
+                        } catch (Exception e) {
+                            Toast.makeText(MainActivity.this,
+                                    "打不开下载链接：" + e.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    }
+                })
+                .setNegativeButton("以后再说", null)
+                .show();
+    }
+
+    private String installedVersion() {
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return pi.versionName != null ? pi.versionName : "0";
+        } catch (Exception e) {
+            return "0";
+        }
     }
 
     /** 全屏图片预览：左右滑动 / 箭头切换，独立下载按钮。 */
