@@ -62,7 +62,8 @@ public class BiliParser implements Parser {
         // 用 Range 取 mp4 头解析 moov，拿真实宽高；失败退回档位名
         String label = "视频 " + qualityName(pdata.optInt("quality", 0));
         try {
-            byte[] head = Http.fetchHead(durl0, h, 8 * 1024);
+            // 读 64KB：avc1 盒有时在 8KB 之后（8KB 窗口会读不到分辨率）
+            byte[] head = Http.fetchHead(durl0, h, 64 * 1024);
             String real = Http.mp4Size(head);
             if (real != null) label = "视频 " + real;
         } catch (Exception ignored) {}

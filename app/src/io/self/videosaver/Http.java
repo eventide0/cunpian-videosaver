@@ -177,11 +177,17 @@ public final class Http {
         }
     }
 
-    /**
+/**
      * 从 mp4 头部字节里取真实编码分辨率，返回 "宽x高"；解析不到返回 null。
      * 只读 stsd 里的 avc1/hvc1/av01（编码盒）；tkhd 是显示尺寸，B站会写成 404x720 这种错值，不能用。
      */
     public static String mp4Size(byte[] b) {
+        int[] wh = mp4Wh(b);
+        return wh == null ? null : wh[0] + "x" + wh[1];
+    }
+
+    /** 从 mp4 头里找编码盒并读宽高；找不到返回 null。 */
+    private static int[] mp4Wh(byte[] b) {
         if (b == null) return null;
         // ftyp 兼容列表里第一个 "avc1" 不是 box，需跳过；找到多个时取宽高都合理的
         // i 从 4 起：下面要回读 b[i-4] 取 box size，i<4 会读到负下标越界
@@ -196,7 +202,71 @@ public final class Http {
             if (boxSize < 80 || boxSize > 4096) continue;
             int W = ((b[i + 28] & 0xff) << 8) | (b[i + 29] & 0xff);
             int H = ((b[i + 30] & 0xff) << 8) | (b[i + 31] & 0xff);
-            if (W >= 320 && W <= 7680 && H >= 240 && H <= 4320) return W + "x" + H;
+            if (W >= 320 && W <= 7680 && H >= 240 && H <= 4320) return new int[]{W, H};
+        }
+        return null;
+    }
+
+    /** 视频档位探测结果。 */
+    public static final class VideoInfo {
+        public int width, height;   // 0 = 没解析出来
+        public long bytes;          // 文件总字节，0 = 未知
+        public String codec;         // avc1 / hvc1 / av01
+    }
+
+    /**
+     * 探测视频档位：一次 Range 请求同时拿到 mp4 头（读宽高/codec）和文件总大小。
+     * 用来比较同一视频不同画质参数下哪个档位更清晰（抖音 play 接口默认只给 720p 档）。
+     * headBytes 要够大：avc1 盒可能在 8KB 之后（实测 720p 档在 offset 9009）。
+     */
+    public static VideoInfo probeVideo(String url, Map<String, String> headers, int headBytes)
+            throws IOException {
+        Map<String, String> h = new HashMap<String, String>();
+        if (headers != null) h.putAll(headers);
+        h.put("Range", "bytes=0-" + (headBytes - 1));
+        HttpURLConnection c = open(url, "GET", h, true);
+        InputStream in = null;
+        try {
+            int code = c.getResponseCode();
+            in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            if (in == null) throw new IOException("HTTP " + code + " 无响应体");
+            VideoInfo vi = new VideoInfo();
+            String cr = c.getHeaderField("Content-Range");
+            if (cr != null && cr.contains("/")) {
+                try {
+                    vi.bytes = Long.parseLong(cr.substring(cr.lastIndexOf('/') + 1).trim());
+                } catch (NumberFormatException ignored) {}
+            }
+            if (vi.bytes <= 0) vi.bytes = c.getHeaderFieldLong("Content-Length", 0);
+            byte[] buf = new byte[16384];
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            int total = 0, n;
+            while (total < headBytes
+                    && (n = in.read(buf, 0, Math.min(buf.length, headBytes - total))) > 0) {
+                bos.write(buf, 0, n);
+                total += n;
+            }
+            byte[] head = bos.toByteArray();
+            int[] wh = mp4Wh(head);
+            if (wh != null) { vi.width = wh[0]; vi.height = wh[1]; }
+            vi.codec = codecOf(head);
+            return vi;
+        } finally {
+            try { if (in != null) in.close(); } catch (IOException ignored) {}
+            c.disconnect();
+        }
+    }
+
+    /** 取 mp4 头里的编码盒名（avc1/hvc1/av01）；找不到返回 null。 */
+    private static String codecOf(byte[] b) {
+        if (b == null) return null;
+        for (int i = 4; i + 4 <= b.length; i++) {
+            String s = new String(b, i, 4, java.nio.charset.StandardCharsets.ISO_8859_1);
+            if ("avc1".equals(s) || "hvc1".equals(s) || "hvc2".equals(s) || "av01".equals(s)) {
+                int boxSize = ((b[i - 4] & 0xff) << 24) | ((b[i - 3] & 0xff) << 16)
+                        | ((b[i - 2] & 0xff) << 8) | (b[i - 1] & 0xff);
+                if (boxSize >= 80 && boxSize <= 4096) return s;
+            }
         }
         return null;
     }

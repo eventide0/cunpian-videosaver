@@ -1,5 +1,7 @@
 package io.self.videosaver;
 
+import android.util.Log;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -95,14 +97,7 @@ public class DouyinParser implements Parser {
                 if (uri.startsWith("http://") || uri.startsWith("https://")) {
                     r.items.add(new Parser.MediaItem("音频 原声", uri, "audio", "mp3", null));
                 } else if (!uri.isEmpty()) {
-                    String nowm = "https://aweme.snssdk.com/aweme/v1/play/?video_id=" + uri + "&line=0";
-                    // 解析最终直链；解析不出就用原口（DownloadManager 自己会跟 302）
-                    Map<String, String> dh = new HashMap<>();
-                    dh.put("User-Agent", Http.MOBILE_UA);
-                    dh.put("Referer", "https://www.douyin.com/");
-                    String finalUrl = Http.locationOf(nowm, dh);
-                    r.items.add(new Parser.MediaItem("视频 无水印", finalUrl != null ? finalUrl : nowm,
-                            "video", "mp4", null));
+                    r.items.add(pickBestVideo(uri, video));
                     // 带水印口兜底（url_list[0]）——仅真视频作品才有意义
                     String wm = firstOfUrlList(playAddr, "url_list");
                     if (wm != null) {
@@ -135,6 +130,55 @@ public class DouyinParser implements Parser {
 
         if (r.items.isEmpty()) throw new Exception("解析到标题但没有可下载的媒体");
         return r;
+    }
+
+    /** 探测视频档位时读的 mp4 头大小：avc1 盒可能在 8KB 之后（实测 720p 档在 offset 9009）。 */
+    private static final int PROBE_HEAD_BYTES = 64 * 1024;
+
+    /**
+     * 挑画质最高的一档视频直链。
+     *
+     * 坑（2026-12-02 实测）：抖音 play 接口**不带 ratio 时默认只给 720p 档**，
+     * 原生 1080p/1440p 的视频会被降一档，看着比 App 里糊得多；
+     * 但 `ratio=1080p` 对**原生只有 720p** 的视频又会反降成 540p 档（576x1024），
+     * 比默认档还差。所以：原生宽度大于 720 才去探 1080p 档，探到 ≥1080p 就用它，
+     * 否则退回默认档。
+     */
+    private static Parser.MediaItem pickBestVideo(String uri, JSONObject video) {
+        Map<String, String> dh = new HashMap<>();
+        dh.put("User-Agent", Http.MOBILE_UA);
+        dh.put("Referer", "https://www.douyin.com/");
+        String base = "https://aweme.snssdk.com/aweme/v1/play/?video_id=" + uri + "&line=0";
+        int nativeW = video.optInt("width", 0);
+
+        String bestUrl = null;
+        Http.VideoInfo best = null;
+
+        if (nativeW > 720) {
+            // 原生比 720p 宽 → 可能存在更高档，先探 1080p
+            String u = Http.locationOf(base + "&ratio=1080p", dh);
+            if (u != null) {
+                Http.VideoInfo vi = null;
+                try { vi = Http.probeVideo(u, dh, PROBE_HEAD_BYTES); } catch (Exception ignored) {}
+                if (vi != null && vi.height >= 1080) { bestUrl = u; best = vi; }
+            }
+        }
+        if (bestUrl == null) {
+            // 默认档（也覆盖"1080p 档被降级"的情况）
+            String u = Http.locationOf(base, dh);
+            if (u != null) {
+                Http.VideoInfo vi = null;
+                try { vi = Http.probeVideo(u, dh, PROBE_HEAD_BYTES); } catch (Exception ignored) {}
+                bestUrl = u;
+                best = vi;
+            }
+        }
+        if (bestUrl == null) bestUrl = base;   // 全失败就退回 play 地址（下载时再跟 302）
+        String label = "视频 无水印";
+        if (best != null && best.height > 0) label = "视频 无水印 " + best.width + "x" + best.height;
+        Log.i("CunPian", "TIER picked=" + label + " bytes=" + (best == null ? 0 : best.bytes)
+                + " codec=" + (best == null ? "-" : best.codec));
+        return new Parser.MediaItem(label, bestUrl, "video", "mp4", null);
     }
 
     private static String fetchSharePage(String kind, String id, String ttwid) throws Exception {
