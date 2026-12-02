@@ -84,11 +84,11 @@ public final class Update {
             @Override public Info fetch() throws Exception {
                 String base = PRIMARY_BASE.endsWith("/")
                         ? PRIMARY_BASE.substring(0, PRIMARY_BASE.length() - 1) : PRIMARY_BASE;
-                String v = httpGet(base + "/version.txt", null).trim();
-                int nl = v.indexOf('\n');
-                if (nl > 0) v = v.substring(0, nl).trim();
+                String[] lines = httpGet(base + "/version.txt", null).trim().split("\n");
                 Info info = new Info();
+                String v = lines[0].trim();
                 info.version = v.startsWith("v") ? v.substring(1) : v;
+                if (lines.length > 1) info.notes = firstLine(lines[1]);
                 info.apkUrl = base + "/cunpian-latest.apk";
                 return info;
             }
@@ -107,7 +107,7 @@ public final class Update {
                 Info info = new Info();
                 String tag = o.optString("tag_name", "");
                 info.version = tag.startsWith("v") ? tag.substring(1) : tag;
-                info.notes = o.optString("body", "");
+                info.notes = firstLine(o.optString("body", ""));
                 JSONArray assets = o.optJSONArray("assets");
                 if (assets != null) {
                     for (int i = 0; i < assets.length(); i++) {
@@ -123,6 +123,24 @@ public final class Update {
                 return info;
             }
         };
+    }
+
+    /**
+ * 更新说明只取**第一行**（发版时手写的那一句人话），并去掉 markdown 符号。
+ * 发布页上的完整说明照旧保留在 Release 正文里，网页上还是能看到全部内容。
+ * 若第一行只是标题样式（如"存片 v0.5.9"），视为没有说明，返回空串。
+ */
+    static String firstLine(String body) {
+        if (body == null) return "";
+        String s = body.trim();
+        int nl = s.indexOf('\n');
+        if (nl >= 0) s = s.substring(0, nl);
+        s = s.replaceAll("^#+\\s*", "")      // 标题
+                .replaceAll("^[-*]\\s*", "")    // 列表
+                .replaceAll("[*`]", "")          // 强调 / 代码
+                .trim();
+        if (s.matches("^(存片\\s*)?v?\\d+(\\.\\d+)*$")) return "";   // 纯标题行 → 不当说明
+        return s;
     }
 
     // ---------- 版本比较 ----------

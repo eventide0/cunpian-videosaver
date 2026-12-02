@@ -100,7 +100,7 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) {
                 String t = mInput.getText().toString().trim();
                 if (t.isEmpty()) {
-                    Toast.makeText(MainActivity.this, "先粘贴视频链接", Toast.LENGTH_SHORT).show();
+                    Notice.toast(MainActivity.this, "先粘贴视频链接");
                     return;
                 }
                 parseAsync(t);
@@ -119,7 +119,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                 }
-                Toast.makeText(MainActivity.this, "剪贴板里没有链接", Toast.LENGTH_SHORT).show();
+                Notice.toast(MainActivity.this, "剪贴板里没有链接");
             }
         });
 
@@ -129,7 +129,7 @@ public class MainActivity extends Activity {
                 mResults.removeAllViews();
                 resetDlSummary();
                 showEmptyState();
-                Toast.makeText(MainActivity.this, "已清空", Toast.LENGTH_SHORT).show();
+                Notice.toast(MainActivity.this, "已清空");
             }
         });
         pressScale(findViewById(R.id.btn_clear), 0.94f);
@@ -193,7 +193,7 @@ public class MainActivity extends Activity {
                 new File(getFilesDir(), "wallpaper.jpg").delete();
                 mWall.setImageResource(R.drawable.wall_default);
                 applyGlassBlur(mWall);
-                Toast.makeText(MainActivity.this, "已恢复默认壁纸", Toast.LENGTH_SHORT).show();
+                Notice.toast(MainActivity.this, "已恢复默认壁纸");
                 d.dismiss();
                 return true;
             }
@@ -262,9 +262,9 @@ public class MainActivity extends Activity {
                 bmp.compress(Bitmap.CompressFormat.JPEG, 88, fo);
                 fo.close();
                 setWallBitmap(bmp);
-                Toast.makeText(this, "壁纸已更换", Toast.LENGTH_SHORT).show();
+                Notice.toast(this, "壁纸已更换");
             } catch (Exception e) {
-                Toast.makeText(this, "壁纸设置失败：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+                Notice.toast(this, "壁纸设置失败：" + e.getMessage());
             }
         }
     }
@@ -438,7 +438,7 @@ public class MainActivity extends Activity {
         noteBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (r.title == null || r.title.isEmpty()) {
-                    Toast.makeText(MainActivity.this, "这条没有文案", Toast.LENGTH_SHORT).show();
+                    Notice.toast(MainActivity.this, "这条没有文案");
                     return;
                 }
                 Intent si = new Intent(Intent.ACTION_SEND);
@@ -447,7 +447,7 @@ public class MainActivity extends Activity {
                 try {
                     startActivity(Intent.createChooser(si, "存文案到便签"));
                 } catch (Exception e) {
-                    Toast.makeText(MainActivity.this, "没有可用的便签 App", Toast.LENGTH_SHORT).show();
+                    Notice.toast(MainActivity.this, "没有可用的便签 App");
                 }
             }
         });
@@ -569,44 +569,37 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() { @Override public void run() {
                 if (fi == null) {
                     if (manual) {
-                        Toast.makeText(MainActivity.this,
-                                fe != null ? ("检查失败：" + fe) : "已是最新版本",
-                                Toast.LENGTH_LONG).show();
+                        Notice.toast(MainActivity.this, fe != null ? ("检查失败：" + fe) : "已是最新版本");
                     }
                     return;
                 }
-                showUpdateDialog(fi);
+showUpdateBanner(fi);
             }});
         }}).start();
     }
 
-    private void showUpdateDialog(final Update.Info info) {
-        String notes = info.notes == null ? "" : info.notes.trim();
-        if (notes.length() > 240) notes = notes.substring(0, 240) + "…";
-        StringBuilder msg = new StringBuilder();
-        if (!notes.isEmpty()) msg.append(notes).append("\n\n");
-        msg.append("来源：").append(info.source);
-        if (info.size > 0) msg.append("　大小：").append(info.size / 1024).append(" KB");
-        msg.append("\n\n点「去下载」会用浏览器下载并拉起系统安装器（不装未知应用的授权在浏览器那边）。");
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("发现新版本 v" + info.version)
-                .setMessage(msg.toString())
-                .setPositiveButton("去下载", new android.content.DialogInterface.OnClickListener() {
-                    @Override public void onClick(android.content.DialogInterface dlg, int which) {
-                        try {
-                            Intent it = new Intent(Intent.ACTION_VIEW, Uri.parse(info.apkUrl));
-                            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                            startActivity(it);
-                        } catch (Exception e) {
-                            Toast.makeText(MainActivity.this,
-                                    "打不开下载链接：" + e.getMessage(), Toast.LENGTH_LONG).show();
-                        }
-                    }
-                })
-                .setNegativeButton("以后再说", null)
-                .show();
+    /**
+     * 更新提示：顶部玻璃条（不是系统黑框）。
+     * 文案 = 版本号 + 手写的一句说明（取自发布说明第一行）；右侧「更新」点开浏览器下载直链。
+     */
+    private void showUpdateBanner(final Update.Info info) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("有新版本 v").append(info.version);
+        if (info.notes != null && !info.notes.isEmpty()) sb.append(" · ").append(info.notes);
+        Notice.banner(MainActivity.this, sb.toString(), "更新", new Runnable() {
+            @Override public void run() { openUpdateDownload(info); }
+        });
     }
 
+    private void openUpdateDownload(final Update.Info info) {
+        try {
+            Intent it = new Intent(Intent.ACTION_VIEW, Uri.parse(info.apkUrl));
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(it);
+        } catch (Exception e) {
+            Notice.toast(MainActivity.this, "打不开下载链接：" + e.getMessage());
+        }
+    }
     private String installedVersion() {
         try {
             android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
@@ -829,16 +822,16 @@ public class MainActivity extends Activity {
             DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
             dm.enqueue(req);
             Log.i(TAG, "DL_ENQUEUE " + fname);
-            Toast.makeText(this, "已加入下载队列", Toast.LENGTH_SHORT).show();
+            Notice.toast(this, "已加入下载队列");
         } catch (Exception e) {
-            Toast.makeText(this, "下载失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+            Notice.toast(this, "下载失败：" + e.getMessage());
         }
     }
 
     /** 视频项“♪音频”：先拉视频到私有缓存 → 纯 Java 提音轨 → 存 m4a 到 Downloads/存片。 */
     private void extractAudioAsync(final String title, final Parser.MediaItem mi, final TextView btn) {
         if (btn != null) dlStart(btn);
-        else Toast.makeText(this, "正在提取音频…", Toast.LENGTH_SHORT).show();
+        else Notice.toast(this, "正在提取音频…");
         new Thread(new Runnable() { @Override public void run() {
             File tmpVideo = null, tmpM4a = null;
             final int[] lastPct = { -2 };
@@ -867,13 +860,12 @@ public class MainActivity extends Activity {
                 saveMediaToDownloads(tmpM4a, fname, "audio/mp4");
                 runOnUiThread(new Runnable() { @Override public void run() {
                     dlFinish(btn, true, "♪ 已存");
-                    Toast.makeText(MainActivity.this, "音频已存到 Downloads/存片", Toast.LENGTH_SHORT).show();
+                    Notice.toast(MainActivity.this, "音频已存到 Downloads/存片");
                 }});
             } catch (final Exception e) {
                 runOnUiThread(new Runnable() { @Override public void run() {
                     dlFinish(btn, false, "♪ 失败");
-                    Toast.makeText(MainActivity.this, "音频提取失败：" + (e.getMessage() != null ? e.getMessage() : e),
-                            Toast.LENGTH_LONG).show();
+                    Notice.toast(MainActivity.this, "音频提取失败：" + (e.getMessage() != null ? e.getMessage() : e));
                 }});
             } finally {
                 if (tmpVideo != null) tmpVideo.delete();
@@ -937,7 +929,7 @@ public class MainActivity extends Activity {
     private void downloadDirectAsync(final String title, final Parser.MediaItem mi,
                                      final TextView btn) {
         if (btn != null) dlStart(btn);
-        else Toast.makeText(this, "正在下载…", Toast.LENGTH_SHORT).show();
+        else Notice.toast(this, "正在下载…");
         new Thread(new Runnable() { @Override public void run() {
             File tmp = null;
             final int[] lastPct = { -2 };
@@ -967,14 +959,13 @@ public class MainActivity extends Activity {
                 Log.i(TAG, "DL_OK " + fname + " " + sz + "B");
                 runOnUiThread(new Runnable() { @Override public void run() {
                     dlFinish(btn, true, "✓ 已存");
-                    Toast.makeText(MainActivity.this, "已存到 Downloads/存片", Toast.LENGTH_SHORT).show();
+                    Notice.toast(MainActivity.this, "已存到 Downloads/存片");
                 }});
             } catch (final Exception e) {
                 Log.i(TAG, "DL_FAIL " + (e.getMessage() != null ? e.getMessage() : e));
                 runOnUiThread(new Runnable() { @Override public void run() {
                     dlFinish(btn, false, "失败·重试");
-                    Toast.makeText(MainActivity.this, "下载失败：" + (e.getMessage() != null ? e.getMessage() : e),
-                            Toast.LENGTH_LONG).show();
+                    Notice.toast(MainActivity.this, "下载失败：" + (e.getMessage() != null ? e.getMessage() : e));
                 }});
             } finally {
                 if (tmp != null) tmp.delete();

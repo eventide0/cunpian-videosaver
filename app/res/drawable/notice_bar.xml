@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 顶部提示条：实底玻璃 + 细描边 + 顶边受光高光（与 App 其他玻璃件同一套语言） -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/notice_fill"/>
+            <stroke android:width="1dp" android:color="@color/glass_stroke"/>
+            <corners android:radius="16dp"/>
+        </shape>
+    </item>
+    <item android:gravity="top" android:height="1dp" android:top="1dp" android:left="14dp" android:right="14dp">
+        <shape android:shape="rectangle"><solid android:color="@color/glass_highlight"/></shape>
+    </item>
+</layer-list>

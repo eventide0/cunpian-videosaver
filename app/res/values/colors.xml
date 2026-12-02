@@ -28,6 +28,8 @@
     <color name="glass_tile_fill">#3DFFFFFF</color>
     <color name="glass_ghost_fill">#4DFFFFFF</color>
     <color name="sheet_fill">#B3F2F5FA</color>
+    <!-- 顶部提示条：比底部弹层更实一点，保证浮在壁纸上时文字清楚 -->
+    <color name="notice_fill">#E6F2F5FA</color>
     <color name="ripple_tint">#330A84FF</color>
     <color name="scrim_top">#1A000000</color>
     <color name="scrim_bottom">#2E000000</color>
