@@ -30,6 +30,8 @@ public interface Parser {
         public String title;
         public String author;
         public String cover;
+        /** 解析器想额外告诉用户的一句话（如"这条含视频剪辑但拿不到视频流"），可为空。 */
+        public String note;
         public List<MediaItem> items = new ArrayList<>();
     }
 }

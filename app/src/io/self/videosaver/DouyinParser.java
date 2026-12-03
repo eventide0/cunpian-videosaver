@@ -45,6 +45,7 @@ public class DouyinParser implements Parser {
 
         // 1) 先从原文里直接取 id（短链没有 id，才走跳转）
         String kind = null, id = null;
+        String resolved = url;                 // 跟到最终地址（分享参数都在这）
         Matcher modal = MODAL_ID.matcher(url);
         if (modal.find()) { kind = "video"; id = modal.group(1); }
         if (id == null) {
@@ -53,6 +54,7 @@ public class DouyinParser implements Parser {
         }
         if (id == null) {
             String pageUrl = Http.resolveRedirects(url, h, 5);
+            resolved = pageUrl;
             Matcher m = ID_IN_URL.matcher(pageUrl);
             if (!m.find()) {
                 // 用户主页 / 话题页这类根本不是单个作品，直接说清楚，免得他以为 App 坏了
@@ -115,11 +117,26 @@ public class DouyinParser implements Parser {
         }
 
         // 图集：images
+        // 坑（2026-12-03 实测）：抖音「图文 + 视频剪辑」的作品（分享路径是 /share/slides/），
+        // 分享页 SSR 里**只有图片和原声**，视频剪辑那一段不给（slides 页本身是验证码壳，作品详情接口要签名）。
+        // 所以：若 images 某一项自带 video，就按视频出项；整条作品确实是含视频剪辑、但一个视频流都没拿到，
+        // 就如实告诉用户"这段视频拿不到"，别把封面图当成普通图片糊弄过去。
+        boolean gotClipVideo = false;
         JSONArray images = item.optJSONArray("images");
         if (images != null) {
             for (int i = 0; i < images.length() && i < 40; i++) {
                 JSONObject img = images.optJSONObject(i);
                 if (img == null) continue;
+                JSONObject iv = img.optJSONObject("video");
+                if (iv != null) {
+                    JSONObject ipa = iv.optJSONObject("play_addr");
+                    String iuri = ipa != null ? ipa.optString("uri", "") : "";
+                    if (!iuri.isEmpty() && !iuri.startsWith("http")) {
+                        r.items.add(pickBestVideo(iuri, iv));
+                        gotClipVideo = true;
+                        continue;
+                    }
+                }
                 JSONArray urls = img.optJSONArray("url_list");
                 if (urls != null && urls.length() > 0) {
                     r.items.add(new Parser.MediaItem("图片 " + (i + 1), urls.optString(0), "image", "jpg", null));
@@ -133,6 +150,15 @@ public class DouyinParser implements Parser {
             JSONObject pu = music.optJSONObject("play_url");
             String murl = firstOfUrlList(pu, "url_list");
             if (murl != null) r.items.add(new Parser.MediaItem("音乐", murl, "audio", "m4a", null));
+        }
+
+        // 这条作品含视频剪辑吗？（slides 分享链接会带 contains_video_type_clip=1）
+        boolean hasVideoClip = "slides".equals(kind)
+                || resolved.contains("contains_video_type_clip=1")
+                || url.contains("contains_video_type_clip=1");
+        if (hasVideoClip && !gotClipVideo) {
+            // 分享页只给封面图，不给视频流 —— 如实说明，别让人以为 App 漏了
+            r.note = "这条作品里夹了视频剪辑，但抖音分享页只给封面图、不给视频流，这段视频本地解析拿不到。";
         }
 
         if (r.items.isEmpty()) throw new Exception("解析到标题但没有可下载的媒体");

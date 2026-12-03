@@ -417,6 +417,16 @@ public class MainActivity extends Activity {
         meta.setPadding(p, 0, p, dp(6));
         card.addView(meta, matchWrap());
 
+        // 解析器给的补充说明（如"这条含视频剪辑但分享页不给视频流"）
+        if (r.note != null && !r.note.isEmpty()) {
+            TextView hint = new TextView(this);
+            hint.setText(r.note);
+            hint.setTextSize(10.5f);
+            hint.setTextColor(getColor(R.color.text_tertiary));
+            hint.setPadding(p, 0, p, dp(6));
+            card.addView(hint, matchWrap());
+        }
+
         LinearLayout noteRow = new LinearLayout(this);
         noteRow.setOrientation(LinearLayout.HORIZONTAL);
         noteRow.setGravity(Gravity.RIGHT);
