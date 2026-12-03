@@ -48,6 +48,8 @@ public class MainActivity extends Activity {
     private LinearLayout mResults;
     private LinearLayout mHistory;
     private ScrollView mHistoryScroll;
+    private TextView mHistoryTitle;
+    private boolean mHistoryCollapsed;
     private ImageView mWall;
     private TextView mDlSummary;
     // 下载队列统计（仅统计当前结果区点过的下载）
@@ -80,6 +82,14 @@ public class MainActivity extends Activity {
         mResults = findViewById(R.id.results);
         mHistory = findViewById(R.id.history);
         mHistoryScroll = findViewById(R.id.history_scroll);
+        mHistoryTitle = findViewById(R.id.history_title);
+        // 历史面板可收起：结果区装不下时，点标题把历史收起来，结果区就占满整屏
+        if (mHistoryTitle != null) {
+            mHistoryTitle.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { toggleHistoryPanel(); }
+            });
+            mHistoryTitle.setText("历 史（点此收起）");
+        }
         // 历史面板高度自适应（见 fitHistoryPanel）：布局变化后按内容高度收紧
         if (mHistoryScroll != null) {
             mHistoryScroll.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
@@ -457,6 +467,16 @@ public class MainActivity extends Activity {
         });
         card.addView(noteRow, matchWrap());
 
+        // 视频/音频等主项排在前面（图文作品的图片网格会占掉首屏，排在后面就看不见了）
+        int shown = 0;
+        for (int i = 0; i < r.items.size(); i++) {
+            final Parser.MediaItem mi = r.items.get(i);
+            if ("image".equals(mi.type)) continue;
+            if (shown > 0) card.addView(hairline(), matchWrap());
+            card.addView(buildItemCell(mi, r));
+            shown++;
+        }
+
         // 图片项单独成缩略图网格；点开全屏预览，每张保留独立下载按钮
         final java.util.List<Parser.MediaItem> imgs = new java.util.ArrayList<>();
         for (Parser.MediaItem mi : r.items) if ("image".equals(mi.type)) imgs.add(mi);
@@ -470,14 +490,6 @@ public class MainActivity extends Activity {
             card.addView(buildImageGrid(r, imgs), matchWrap());
         }
 
-        int shown = 0;
-        for (int i = 0; i < r.items.size(); i++) {
-            final Parser.MediaItem mi = r.items.get(i);
-            if ("image".equals(mi.type)) continue;
-            if (shown > 0) card.addView(hairline(), matchWrap());
-            card.addView(buildItemCell(mi, r));
-            shown++;
-        }
         mResults.addView(card, matchWrap());
     }
 
@@ -1058,13 +1070,23 @@ showUpdateBanner(fi);
         mHistoryScroll.setLayoutParams(lp);
     }
 
+    /** 收起/展开历史面板（结果区太小时的逃生口）。 */
+    private void toggleHistoryPanel() {
+        if (mHistoryScroll == null) return;
+        mHistoryCollapsed = !mHistoryCollapsed;
+        mHistoryScroll.setVisibility(mHistoryCollapsed ? View.GONE : View.VISIBLE);
+        if (mHistoryTitle != null) {
+            mHistoryTitle.setText(mHistoryCollapsed ? "历 史（点此展开）" : "历 史（点此收起）");
+        }
+    }
+
     private void renderHistory() {
         // 先恢复成"占满剩余空间"，量出真实可视区高度后再按内容收紧
-        if (mHistoryScroll != null) {
+        if (mHistoryScroll != null && !mHistoryCollapsed) {
             LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) mHistoryScroll.getLayoutParams();
-            if (lp.height != 0 || lp.weight != 0.8f) {
+            if (lp.height != 0 || lp.weight != 0.5f) {
                 lp.height = 0;
-                lp.weight = 0.8f;
+                lp.weight = 0.5f;
                 mHistoryScroll.setLayoutParams(lp);
             }
         }

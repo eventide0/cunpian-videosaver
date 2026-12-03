@@ -162,11 +162,12 @@
             android:textSize="10.5sp"
             android:visibility="gone"/>
 
-        <!-- 结果分组（占中段） -->
+        <!-- 结果分组（占中段）。权重 1.6：历史面板占 0.5 时，结果区能拿到约七成高度，
+             图文作品（图片网格 + 视频剪辑）才不会被挤到折叠线以下。 -->
         <ScrollView
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1"
+            android:layout_weight="1.6"
             android:layout_marginTop="10dp"
             android:scrollbars="none"
             android:fillViewport="true">
@@ -194,8 +195,9 @@
             </LinearLayout>
         </ScrollView>
 
-        <!-- 历史分组（停靠底部） -->
+        <!-- 历史分组（停靠底部）。标题可点：收起后结果区占满整屏。 -->
         <TextView
+            android:id="@+id/history_title"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginLeft="12dp"
@@ -214,7 +216,7 @@
             android:id="@+id/history_scroll"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="0.8"
+            android:layout_weight="0.5"
             android:layout_marginTop="2dp"
             android:scrollbars="none"
             android:fillViewport="false"
