@@ -57,9 +57,25 @@ final class DouyinWebApi {
 
     /**
      * 取作品详情（返回整个响应的 JSON，含 aweme_detail）。
-     * 失败抛异常 —— 调用方要自己决定是否降级到分享页的结果。
+     * 缓存的 uifid/ttwid 失效或被风控时清空重铸再试一次；两次都失败抛异常，
+     * 调用方据此决定是否降级到分享页结果。
      */
     static JSONObject detail(String awemeId) throws Exception {
+        Exception lastErr = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                return detailOnce(awemeId);
+            } catch (Exception e) {
+                lastErr = e;
+                // 失效即丢弃缓存，下一轮重铸新的 uifid + ttwid
+                sUifid = null;
+                sTtwid = null;
+            }
+        }
+        throw lastErr != null ? lastErr : new Exception("网页版详情接口失败");
+    }
+
+    private static JSONObject detailOnce(String awemeId) throws Exception {
         String uifid = uifid();
         String ttwid = ttwid();
 
@@ -76,7 +92,8 @@ final class DouyinWebApi {
         // a_bogus 要百分号编码后进 query（query 里的 '+' 会被当成空格）
         String aBogus = ABogus.sign(params, API_UA);
         String query = params + "&a_bogus=" + ABogus.percentEncodeParam(aBogus);
-        WebSign.Result ws = WebSign.sign(query, uifid);
+        long nowSec = System.currentTimeMillis() / 1000L;
+        WebSign.Result ws = WebSign.sign(query, uifid, nowSec);
 
         Map<String, String> h = new HashMap<>();
         h.put("User-Agent", API_UA);
@@ -85,7 +102,7 @@ final class DouyinWebApi {
         h.put("Origin", "https://www.douyin.com");
         h.put("uifid", uifid);
         h.put("x-secsdk-web-signature", ws.signature);
-        h.put("x-secsdk-web-expire", String.valueOf(System.currentTimeMillis() / 1000));
+        h.put("x-secsdk-web-expire", String.valueOf(nowSec));
         if (ttwid != null && !ttwid.isEmpty()) h.put("Cookie", "ttwid=" + ttwid);
 
         String body = Http.get(DETAIL_URL + "?" + ws.signedQuery, h, true);
@@ -93,8 +110,13 @@ final class DouyinWebApi {
             throw new Exception("网页版详情接口返回空（多半是缺 ttwid 或被风控）");
         }
         try {
-            return new JSONObject(body);
+            JSONObject root = new JSONObject(body);
+            if (root.optJSONObject("aweme_detail") == null) {
+                throw new Exception("网页版详情接口未返回 aweme_detail（status_code=" + root.optInt("status_code", -1) + "）");
+            }
+            return root;
         } catch (Exception e) {
+            if (e.getMessage() != null && e.getMessage().startsWith("网页版详情接口")) throw e;
             throw new Exception("网页版详情接口返回的不是 JSON：" + body.substring(0, Math.min(80, body.length())));
         }
     }

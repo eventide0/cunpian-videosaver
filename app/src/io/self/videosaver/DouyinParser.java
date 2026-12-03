@@ -68,6 +68,29 @@ public class DouyinParser implements Parser {
         }
 
         // 2) ttwid + 3) 分享页 SSR；失败一次就丢掉缓存的 ttwid 重来，避免一条死 cookie 拖死整个进程
+        //
+        // 网页版 detail 接口（图文里夹视频剪辑的作品只有它给视频流）与分享页并行跑，
+        // 避免两次往返串行叠加；普通视频作品不触发它（分享页已有完整视频）。
+        final String webId = id;
+        final boolean webHint = "note".equals(kind) || "slides".equals(kind)
+                || resolved.contains("contains_video_type_clip=1")
+                || url.contains("contains_video_type_clip=1");
+        final JSONArray[] webImgs = new JSONArray[1];
+        Thread webThread = null;
+        if (webId != null && webHint) {
+            webThread = new Thread(new Runnable() { @Override public void run() {
+                try {
+                    JSONObject root = DouyinWebApi.detail(webId);
+                    JSONObject det = root.optJSONObject("aweme_detail");
+                    if (det != null) webImgs[0] = det.optJSONArray("images");
+                } catch (Exception ignored) {
+                    // 拿不到就走分享页那条路，不算解析失败
+                }
+            }});
+            webThread.start();
+        }
+        final boolean webTried = (webThread != null);
+
         JSONObject item = null;
         String lastErr = null;
         for (int attempt = 0; attempt < 2 && item == null; attempt++) {
@@ -89,6 +112,11 @@ public class DouyinParser implements Parser {
             }
         }
         if (item == null) throw new Exception(lastErr != null ? lastErr : "分享页解析失败");
+
+        // 并行的网页版请求收尾（最多等 8 秒，别无限等）
+        if (webThread != null) {
+            try { webThread.join(8000); } catch (InterruptedException ignored) {}
+        }
 
         ParseResult r = new ParseResult();
         r.platform = "抖音";
@@ -127,7 +155,11 @@ public class DouyinParser implements Parser {
         // 所以：图文类作品改从**网页版 detail 接口**取媒体清单（带 a_bogus + uifid 签名，见 DouyinWebApi），
         // 那边的 images[] 里才有 images[i].video；拿不到就退回分享页的结果并如实告诉用户。
         boolean gotClipVideo = false;
-        JSONArray images = webImages(item, id, hasVideoClip);
+        JSONArray images = webImgs[0];                       // 并行拿到的网页版媒体清单
+        if (!webTried && images == null && item.optInt("aweme_type", 0) == 2) {
+            // 链接没标是图文、但 SSR 表明是图文 → 串行补一次网页版接口
+            images = webImages(item, id, true);
+        }
         if (images == null) images = item.optJSONArray("images");
         if (images != null) {
             for (int i = 0; i < images.length() && i < 40; i++) {
@@ -205,27 +237,49 @@ public class DouyinParser implements Parser {
         dh.put("Referer", "https://www.douyin.com/");
         String base = "https://aweme.snssdk.com/aweme/v1/play/?video_id=" + uri + "&line=0";
         int nativeW = video.optInt("width", 0);
+        int nativeH = video.optInt("height", 0);
+        int nativeShort = (nativeW > 0 && nativeH > 0) ? Math.min(nativeW, nativeH) : nativeW;
 
         String bestUrl = null;
         Http.VideoInfo best = null;
+        String cand1080Url = null;
+        Http.VideoInfo cand1080 = null;
 
-        if (nativeW > 720) {
-            // 原生比 720p 宽 → 可能存在更高档，先探 1080p
+        if (nativeShort > 720) {
+            // 原生短边 > 720 → 可能存在 1080p 档，先探 ratio=1080p；
+            // 按短边判定（竖屏 720x1280 的 height 也是 1280，不能只看 height>=1080）
             String u = Http.locationOf(base + "&ratio=1080p", dh);
             if (u != null) {
                 Http.VideoInfo vi = null;
                 try { vi = Http.probeVideo(u, dh, PROBE_HEAD_BYTES); } catch (Exception ignored) {}
-                if (vi != null && vi.height >= 1080) { bestUrl = u; best = vi; }
+                int shortEdge = (vi != null && vi.width > 0 && vi.height > 0)
+                        ? Math.min(vi.width, vi.height) : 0;
+                if (shortEdge >= 1080) {
+                    bestUrl = u;
+                    best = vi;
+                } else {
+                    cand1080Url = u;
+                    cand1080 = vi;
+                }
             }
         }
         if (bestUrl == null) {
-            // 默认档（也覆盖"1080p 档被降级"的情况）
+            // 默认档（也覆盖"1080p 档被降级到 540p"的情况）
             String u = Http.locationOf(base, dh);
             if (u != null) {
                 Http.VideoInfo vi = null;
                 try { vi = Http.probeVideo(u, dh, PROBE_HEAD_BYTES); } catch (Exception ignored) {}
                 bestUrl = u;
                 best = vi;
+            }
+            // 极少数场景默认档像素反而低于刚才探到的 1080p 候选（如 960p vs 720p），取像素高者
+            if (cand1080Url != null && cand1080 != null) {
+                long pCand = (long) cand1080.width * cand1080.height;
+                long pDef = (best == null) ? 0L : (long) best.width * best.height;
+                if (pCand > pDef || (pCand == pDef && cand1080.bytes > (best == null ? 0L : best.bytes))) {
+                    bestUrl = cand1080Url;
+                    best = cand1080;
+                }
             }
         }
         if (bestUrl == null) bestUrl = base;   // 全失败就退回 play 地址（下载时再跟 302）

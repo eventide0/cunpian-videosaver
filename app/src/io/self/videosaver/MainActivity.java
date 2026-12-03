@@ -472,8 +472,10 @@ public class MainActivity extends Activity {
         for (int i = 0; i < r.items.size(); i++) {
             final Parser.MediaItem mi = r.items.get(i);
             if ("image".equals(mi.type)) continue;
-            if (shown > 0) card.addView(hairline(), matchWrap());
-            card.addView(buildItemCell(mi, r));
+            // 不传 LayoutParams：保留 hairline() 自身的 1px 高度与左缩进；
+            // 传 matchWrap() 会覆写成 WRAP_CONTENT，纯 View 在约束测量下会吃光剩余高度把后续项压成 0。
+            if (shown > 0) card.addView(hairline());
+            card.addView(buildItemCell(mi, r), matchWrap());
             shown++;
         }
 
@@ -1104,7 +1106,7 @@ showUpdateBanner(fi);
         }
         for (int i = 0; i < links.size(); i++) {
             final String link = links.get(i);
-            if (i > 0) mHistory.addView(hairline(), matchWrap());
+            if (i > 0) mHistory.addView(hairline());
 
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -1152,7 +1154,8 @@ showUpdateBanner(fi);
     }
 
     private static String platformTag(String link) {
-        if (link.contains("bilibili") || link.contains("b23.tv")) return "B站";
+        if (link.contains("bilibili") || link.contains("b23.tv")
+                || link.matches("(?s).*BV[0-9A-Za-z]{10}.*")) return "B站";
         return "抖";
     }
 

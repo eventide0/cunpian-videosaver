@@ -45,6 +45,10 @@ public class BiliParser implements Parser {
 
         long aid = data.optLong("aid");
         long cid = data.optLong("cid");
+        if (cid == 0) {
+            org.json.JSONArray pages = data.optJSONArray("pages");
+            if (pages != null && pages.length() > 0) cid = pages.optJSONObject(0).optLong("cid");
+        }
         if (cid == 0) throw new Exception("没拿到 cid（可能是多P，暂只支持第一P）");
 
         // 2) playurl：单文件 mp4（免 ffmpeg 合流，APK 省体积）
