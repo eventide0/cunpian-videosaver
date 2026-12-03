@@ -17,8 +17,12 @@ import java.util.regex.Pattern;
  */
 public class DouyinParser implements Parser {
 
-    /** 兼容三种形态：/share/video/{id}、/video/{id}、?modal_id={id}。 */
-    private static final Pattern ID_IN_URL = Pattern.compile("/(?:share/)?(video|note)/(\\d+)");
+    /**
+     * 兼容四种形态：/share/video/{id}、/video/{id}、/share/note/{id}、/share/slides/{id}。
+     * 坑（2026-12-03 实测）：抖音把「图文 + 视频剪辑」的作品分享成 /share/slides/{id}/ 这种路径，
+     * 之前只认 video|note → 短链跳转后认不出 id，报「没找到视频 id」。
+     */
+    private static final Pattern ID_IN_URL = Pattern.compile("/(?:share/)?(video|note|slides)/(\\d+)");
     private static final Pattern MODAL_ID = Pattern.compile("[?&]modal_id=(\\d+)");
     private static final Pattern ROUTER_DATA = Pattern.compile("window\\._ROUTER_DATA\\s*=\\s*(\\{.*\\})\\s*</script>");
     private static final Pattern TTWID = Pattern.compile("ttwid=([^;\\s]+)");
@@ -50,7 +54,13 @@ public class DouyinParser implements Parser {
         if (id == null) {
             String pageUrl = Http.resolveRedirects(url, h, 5);
             Matcher m = ID_IN_URL.matcher(pageUrl);
-            if (!m.find()) throw new Exception("没找到视频 id（支持 v.douyin.com 短链 / douyin.com/video/数字id / ?modal_id=数字id）：" + pageUrl);
+            if (!m.find()) {
+                // 用户主页 / 话题页这类根本不是单个作品，直接说清楚，免得他以为 App 坏了
+                if (pageUrl.contains("/user/") || pageUrl.contains("/share/user")) {
+                    throw new Exception("这是用户主页链接，只支持单个作品的链接（v.douyin.com 短链 / douyin.com/video/数字id / ?modal_id=数字id）");
+                }
+                throw new Exception("没找到视频 id（支持 v.douyin.com 短链 / douyin.com/video/数字id / ?modal_id=数字id）：" + pageUrl);
+            }
             kind = m.group(1);
             id = m.group(2);
         }

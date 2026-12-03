@@ -18,7 +18,9 @@ public class BiliParser implements Parser {
 
     @Override
     public boolean match(String url) {
-        return url.contains("bilibili.com") || url.contains("b23.tv");
+        // 坑（2026-12-03 实测）：B 站 App 分享出来的有时就是光秃秃一个 BV 号（不带网址），
+        // 只认 bilibili.com / b23.tv 会报「没有匹配的解析器」→ 裸 BV 号也认。
+        return url.contains("bilibili.com") || url.contains("b23.tv") || BV.matcher(url).find();
     }
 
     @Override
