@@ -346,6 +346,21 @@ public final class Http {
         return body(c);
     }
 
+    /** GET 版：既返回正文，也把响应头里的 Set-Cookie 收进 cookieOut（换行分隔）。 */
+    public static String getCaptureCookie(String url, Map<String, String> headers,
+                                           StringBuilder cookieOut) throws IOException {
+        HttpURLConnection c = open(url, "GET", headers, true);
+        Map<String, List<String>> hf = c.getHeaderFields();
+        if (hf != null && cookieOut != null) {
+            for (Map.Entry<String, List<String>> e : hf.entrySet()) {
+                if (e.getKey() != null && e.getKey().equalsIgnoreCase("Set-Cookie") && e.getValue() != null) {
+                    for (String v : e.getValue()) cookieOut.append(v).append("\n");
+                }
+            }
+        }
+        return body(c);
+    }
+
     private static String body(HttpURLConnection c) throws IOException {
         InputStream in = null;
         try {

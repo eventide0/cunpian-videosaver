@@ -116,13 +116,19 @@ public class DouyinParser implements Parser {
             }
         }
 
+        // 这条作品含视频剪辑吗？（slides 分享链接会带 contains_video_type_clip=1）
+        boolean hasVideoClip = "slides".equals(kind)
+                || resolved.contains("contains_video_type_clip=1")
+                || url.contains("contains_video_type_clip=1");
+
         // 图集：images
         // 坑（2026-12-03 实测）：抖音「图文 + 视频剪辑」的作品（分享路径是 /share/slides/），
         // 分享页 SSR 里**只有图片和原声**，视频剪辑那一段不给（slides 页本身是验证码壳，作品详情接口要签名）。
-        // 所以：若 images 某一项自带 video，就按视频出项；整条作品确实是含视频剪辑、但一个视频流都没拿到，
-        // 就如实告诉用户"这段视频拿不到"，别把封面图当成普通图片糊弄过去。
+        // 所以：图文类作品改从**网页版 detail 接口**取媒体清单（带 a_bogus + uifid 签名，见 DouyinWebApi），
+        // 那边的 images[] 里才有 images[i].video；拿不到就退回分享页的结果并如实告诉用户。
         boolean gotClipVideo = false;
-        JSONArray images = item.optJSONArray("images");
+        JSONArray images = webImages(item, id, hasVideoClip);
+        if (images == null) images = item.optJSONArray("images");
         if (images != null) {
             for (int i = 0; i < images.length() && i < 40; i++) {
                 JSONObject img = images.optJSONObject(i);
@@ -132,7 +138,9 @@ public class DouyinParser implements Parser {
                     JSONObject ipa = iv.optJSONObject("play_addr");
                     String iuri = ipa != null ? ipa.optString("uri", "") : "";
                     if (!iuri.isEmpty() && !iuri.startsWith("http")) {
-                        r.items.add(pickBestVideo(iuri, iv));
+                        Parser.MediaItem mv = pickBestVideo(iuri, iv);
+                        mv.label = mv.label.replaceFirst("视频", "视频 " + (i + 1));
+                        r.items.add(mv);
                         gotClipVideo = true;
                         continue;
                     }
@@ -152,10 +160,6 @@ public class DouyinParser implements Parser {
             if (murl != null) r.items.add(new Parser.MediaItem("音乐", murl, "audio", "m4a", null));
         }
 
-        // 这条作品含视频剪辑吗？（slides 分享链接会带 contains_video_type_clip=1）
-        boolean hasVideoClip = "slides".equals(kind)
-                || resolved.contains("contains_video_type_clip=1")
-                || url.contains("contains_video_type_clip=1");
         if (hasVideoClip && !gotClipVideo) {
             // 分享页只给封面图，不给视频流 —— 如实说明，别让人以为 App 漏了
             r.note = "这条作品里夹了视频剪辑，但抖音分享页只给封面图、不给视频流，这段视频本地解析拿不到。";
@@ -163,6 +167,24 @@ public class DouyinParser implements Parser {
 
         if (r.items.isEmpty()) throw new Exception("解析到标题但没有可下载的媒体");
         return r;
+    }
+
+    /**
+     * 图文类作品去网页版 detail 接口取媒体清单（那边才有 images[i].video = 视频剪辑）。
+     * 只在「图文（aweme_type=2）」或「链接明说含视频剪辑」时调用；拿不到就返回 null，由调用方退回分享页的结果。
+     */
+    private static JSONArray webImages(JSONObject ssrItem, String id, boolean hasVideoClip) {
+        boolean isPhoto = ssrItem.optInt("aweme_type", 0) == 2;
+        if (!isPhoto && !hasVideoClip) return null;
+        try {
+            JSONObject root = DouyinWebApi.detail(id);
+            JSONObject d = root.optJSONObject("aweme_detail");
+            if (d == null) return null;
+            JSONArray imgs = d.optJSONArray("images");
+            return (imgs != null && imgs.length() > 0) ? imgs : null;
+        } catch (Exception e) {
+            return null;   // 拿不到就走分享页那条路，不算解析失败
+        }
     }
 
     /** 探测视频档位时读的 mp4 头大小：avc1 盒可能在 8KB 之后（实测 720p 档在 offset 9009）。 */
