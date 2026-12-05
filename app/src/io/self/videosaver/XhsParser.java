@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
  * 小红书解析器（2026-12-05 PC 侧实测，探针 scripts/probe_xhs_page.py）：
  * 短链(xhslink.com|cn)第一跳 Location 就是完整笔记地址（xsec_token 在上面）→
  * 移动 UA 拉详情页 SSR(__INITIAL_STATE__) → noteData.data.noteData →
- * 视频：video.media.stream.h264[0].masterUrl（h265 兜底）；图文：imageList[].url（!h5_1080jpg JPEG）。
+ * 视频：video.media.stream 各档位全量出（SSR 通常只有 720p）+ consumer.originVideoKey 原画；图文：imageList[].url（!h5_1080jpg JPEG）。
  * 坑：
  *  1. 桌面 UA 会被 302 到登录页，必须用移动 UA；移动 UA 全程 200 直出，不需要 Cookie。
  *  2. __INITIAL_STATE__ 是 JS 对象不是 JSON，混着 undefined，要先替换成 null 再解析。
@@ -26,6 +26,8 @@ import java.util.regex.Pattern;
  *  4. 视频流/图片 CDN（sns-video-v6/sns-webpic-qc.xhscdn.com）裸请求可下，不要 Referer。
  *  5. xsec_source 换了没用（token 绑上下文），别瞎重拼参数，保留分享链接原样最稳。
  *  6. 不碰 /api/sns/web/v1/feed 等要 x-s 签名的接口——与抖音 SSR 路线同一哲学。
+ *  7. 视频 SSR 通常只有 720p 一档；更高清的走 consumer.originVideoKey（作者上传原稿，
+ *     sns-video-hw|bd.xhscdn.com 裸取可达；moov 在文件尾部，64KB 头探不到宽高，用 mediaV2 自带值）。
  */
 public class XhsParser implements Parser {
 
@@ -41,6 +43,10 @@ public class XhsParser implements Parser {
 
     /** 抖音 avc1 盒可能在 8KB 之后，小红书同样档位结构，探针头取 64KB。 */
     private static final int PROBE_HEAD_BYTES = 64 * 1024;
+
+    /** 原画（consumer.originVideoKey）在 CDN 上的可达主机，按序试（2026-12-06 实测 hw/bd 均 206）。 */
+    private static final String[] ORIGIN_HOSTS = {
+            "https://sns-video-hw.xhscdn.com", "https://sns-video-bd.xhscdn.com"};
 
     @Override
     public boolean match(String url) {
@@ -139,32 +145,94 @@ public class XhsParser implements Parser {
             }
         }
 
-        // 4) 视频笔记：video.media.stream，h264（avc1 通用档）优先，h265 只做兜底——
-        //    两档同清晰度，都摆出来只会让人分不清该下哪个（同抖音"只要一条"的原则）
+        // 4) 视频笔记：SSR 各档位全量出（像素升序）+ 原画兜底（用户口径：720 / 1080 / 最高，能出几档出几档）。
+        //    2026-12-06 实测（scripts/probe_xhs_tiers|forms_tiers|origin*.py）：三形态 SSR 的 stream
+        //    通常只有 720p 一档（MINI_APP 档，h264/h265 同分辨率）；更高清的在 consumer.originVideoKey
+        //    ——作者上传的原始文件，sns-video-hw/bd.xhscdn.com/{key} 裸取可达（206/Range，零签名零 Cookie），
+        //    分辨率是原稿（实测 2160x3834 / 1080x1920），编码 HEVC 或 H.264，文件可能上百 MB。
+        //    原画宽高不探 mp4 头（moov 在文件尾部，64KB 头解析不到），直接用 SSR mediaV2 自带宽高。
         JSONObject video = note.optJSONObject("video");
         boolean gotVideo = false;
+        java.util.List<int[]> tierDims = new java.util.ArrayList<>();
         if (video != null) {
             JSONObject media = video.optJSONObject("media");
             JSONObject stream = media != null ? media.optJSONObject("stream") : null;
-            JSONObject entry = stream != null ? firstStreamEntry(stream, "h264") : null;
-            if (entry == null && stream != null) entry = firstStreamEntry(stream, "h265");
-            if (entry != null) {
-                String vu = https(entry.optString("masterUrl", ""));
-                if (vu.isEmpty()) {
-                    JSONArray bak = entry.optJSONArray("backupUrls");
-                    if (bak != null && bak.length() > 0) vu = https(bak.optString(0, ""));
+            JSONArray arr = stream != null ? stream.optJSONArray("h264") : null;
+            if (arr == null || arr.length() == 0) {
+                arr = stream != null ? stream.optJSONArray("h265") : null;   // h265 只做兜底（档位同分辨率）
+            }
+            if (arr != null && arr.length() > 0) {
+                // 收集带直链的档位，按像素从小到大插排；同分辨率只出第一条
+                java.util.List<JSONObject> tiers = new java.util.ArrayList<>();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject e = arr.optJSONObject(i);
+                    if (e == null) continue;
+                    String u = https(e.optString("masterUrl", ""));
+                    if (u.isEmpty()) {
+                        JSONArray bak = e.optJSONArray("backupUrls");
+                        if (bak != null && bak.length() > 0) u = https(bak.optString(0, ""));
+                    }
+                    if (u.isEmpty()) continue;
+                    int pos = 0;
+                    while (pos < tiers.size()
+                            && (long) e.optInt("width", 0) * e.optInt("height", 0)
+                               >= (long) tiers.get(pos).optInt("width", 0) * tiers.get(pos).optInt("height", 0)) {
+                        pos++;
+                    }
+                    tiers.add(pos, e);
                 }
-                if (!vu.isEmpty()) {
+                for (JSONObject e : tiers) {
+                    String vu = https(e.optString("masterUrl", ""));
+                    if (vu.isEmpty()) {
+                        JSONArray bak = e.optJSONArray("backupUrls");
+                        if (bak != null && bak.length() > 0) vu = https(bak.optString(0, ""));
+                        if (vu.isEmpty()) continue;
+                    }
                     // 档位探测拿真实宽高/大小；探测失败用 SSR 自带宽高兜底
-                    int w = entry.optInt("width", 0), hh = entry.optInt("height", 0);
+                    int w = e.optInt("width", 0), hh = e.optInt("height", 0);
                     Http.VideoInfo vi = null;
                     try { vi = Http.probeVideo(vu, h, PROBE_HEAD_BYTES); } catch (Exception ignored) {}
                     if (vi != null && vi.width > 0) { w = vi.width; hh = vi.height; }
+                    boolean dup = false;
+                    for (int[] d : tierDims) if (d[0] == w && d[1] == hh) { dup = true; break; }
+                    if (dup) continue;   // 同分辨率不重复摆
                     String label = (w > 0 && hh > 0) ? "视频 " + w + "x" + hh : "视频";
                     Log.i("CunPian", "XHS TIER picked=" + label + " bytes=" + (vi == null ? 0 : vi.bytes)
                             + " codec=" + (vi == null ? "-" : vi.codec));
                     r.items.add(new Parser.MediaItem(label, vu, "video", "mp4", null));
                     gotVideo = true;
+                    if (w > 0 && hh > 0) tierDims.add(new int[]{w, hh});
+                }
+            }
+
+            // 原画：originVideoKey 在 CDN 上裸取（hw → bd 依次试），宽高取 mediaV2 自带值
+            JSONObject cons = video.optJSONObject("consumer");
+            String originKey = cons != null ? cons.optString("originVideoKey", "").trim() : "";
+            int ow = 0, oh = 0;
+            Object mv = video.opt("mediaV2");
+            JSONObject mvObj = mv instanceof JSONObject ? (JSONObject) mv : null;
+            if (mvObj == null && mv instanceof String) {
+                try { mvObj = new JSONObject((String) mv); } catch (Exception ignored) {}
+            }
+            JSONObject mvv = mvObj != null ? mvObj.optJSONObject("video") : null;
+            if (mvv != null) { ow = mvv.optInt("width", 0); oh = mvv.optInt("height", 0); }
+            if (!originKey.isEmpty() && originKey.contains("/") && ow > 0 && oh > 0) {
+                for (String host : ORIGIN_HOSTS) {
+                    String u = host + "/" + originKey;
+                    Http.VideoInfo vi = null;
+                    try { vi = Http.probeVideo(u, h, PROBE_HEAD_BYTES); } catch (Exception ignored) {}
+                    if (vi == null || vi.bytes <= 0) continue;
+                    boolean dup = false;
+                    for (int[] d : tierDims) if (d[0] == ow && d[1] == oh) { dup = true; break; }
+                    if (!dup) {
+                        String label = "视频 原画 " + ow + "x" + oh;
+                        r.items.add(new Parser.MediaItem(label, u, "video", "mp4", null));
+                        gotVideo = true;
+                        Log.i("CunPian", "XHS TIER origin=" + label + " bytes=" + vi.bytes);
+                        r.note = "另给了「原画」档：作者上传的原始画质（本条约 " + (vi.bytes / 1048576)
+                                + " MB），比小红书网页播放的 720p 清晰得多；流量敏感就用上面的普通档。";
+                    }
+                    break;   // 第一台可达主机即用
                 }
             }
         }

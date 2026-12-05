@@ -13,24 +13,24 @@
 - **应用内检查更新**：发现新版直接提示、一键跳浏览器下载安装，不用自己去 GitHub 找
 - 「存文案到便签」：把作品文案通过系统分享交给便签 / 备忘录 App
 - 跟随系统深浅色：日间浅色玻璃，夜间暗色
-- 纯 Java 实现，APK 约 114KB，只有一个权限（联网）
+- 纯 Java 实现，APK 约 122KB，只有一个权限（联网）
 
 ## 下载
 
 到 [Releases 页面](https://github.com/eventide0/cunpian-videosaver/releases) 下载最新版本的 APK 安装即可。Android 8.0 以上。
 
-当前**已发布**版本：v0.5.14。
+当前**已发布**版本：v0.5.15。
 
 | 用途 | 链接 |
 |---|---|
-| 附件直链（国内实测可通，不经过网页） | https://github.com/eventide0/cunpian-videosaver/releases/download/v0.5.14/cunpian-v0.5.14.apk |
-| 仓库内副本 | [apk/cunpian-v0.5.14.apk](apk/cunpian-v0.5.14.apk) |
+| 附件直链（国内实测可通，不经过网页） | https://github.com/eventide0/cunpian-videosaver/releases/download/v0.5.15/cunpian-v0.5.15.apk |
+| 仓库内副本 | [apk/cunpian-v0.5.15.apk](apk/cunpian-v0.5.15.apk) |
 
 APK 为 debug 签名，仅供个人使用。**App 内已内置「检查更新」**（设置面板里，或启动时自动检查），发现新版会直接提示、一键跳浏览器下载安装 —— 不用自己去 GitHub 找。
 
-> 国内网络提示：`raw.githubusercontent.com` 直连不通，GitHub 网页版也可能打不开；上表的**附件直链**和 App 内更新走的是 `api.github.com` + `release-assets`，实测都能通（114KB 左右的包 1 秒内下完）。
+> 国内网络提示：`raw.githubusercontent.com` 直连不通，GitHub 网页版也可能打不开；上表的**附件直链**和 App 内更新走的是 `api.github.com` + `release-assets`，实测都能通（122KB 左右的包 1 秒内下完）。
 
-### 更新记录（v0.5.7 – v0.5.14）
+### 更新记录（v0.5.7 – v0.5.15）
 
 | 版本 | 内容 |
 |---|---|
@@ -42,6 +42,7 @@ APK 为 debug 签名，仅供个人使用。**App 内已内置「检查更新」
 | v0.5.12 | 上面那段视频**拿到了**：改走抖音网页版的作品详情接口（含签名），图文里夹的「视频剪辑」可以正常下载；结果区主项前置、历史面板可收起 |
 | v0.5.13 | 修复图文夹视频作品的结果卡片只显示第一项、后续视频与图片区空白的问题；抖音网页版详情与分享页并行解析并支持缓存失效自愈；优化画质择优与裸 BV 号历史标签显示 |
 | v0.5.14 | **新增小红书解析**：视频笔记出 mp4 直链、图文笔记出全量图片、实况照片连实况视频一起给；xhslink 短链、失效笔记、缺 token 等失败场景有明确提示 |
+| v0.5.15 | 小红书视频画质提升：除了网页播放的那档，再多给一档「原画」——作者上传的原始画面（实测 1080p / 2160p，比 720p 清楚得多），想要更清晰就下它 |
 
 ## 构建
 
