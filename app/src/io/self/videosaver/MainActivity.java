@@ -55,7 +55,7 @@ public class MainActivity extends Activity {
     // 下载队列统计（仅统计当前结果区点过的下载）
     private int mDlTotal, mDlDone, mDlFailed, mDlActive;
     private float mBlurPx = 40f;
-    private static final Parser[] PARSERS = { new DouyinParser(), new BiliParser() };
+    private static final Parser[] PARSERS = { new DouyinParser(), new BiliParser(), new XhsParser() };
     /** 解析请求序号：只认最后一次请求的回调，旧请求的结果直接丢弃（否则慢请求会覆盖新结果）。 */
     private final AtomicInteger mParseSeq = new AtomicInteger();
 
@@ -352,7 +352,7 @@ public class MainActivity extends Activity {
                     catch (Exception e) { err = e.getMessage() != null ? e.getMessage() : e.toString(); }
                 }
             }
-            if (r == null && err == null) err = "没有匹配的解析器（支持抖音 / B站）";
+            if (r == null && err == null) err = "没有匹配的解析器（支持抖音 / B站 / 小红书）";
             final Parser.ParseResult fr = r;
             final String ferr = err;
             runOnUiThread(new Runnable() { @Override public void run() {
@@ -397,7 +397,7 @@ public class MainActivity extends Activity {
         if (mResults.getChildCount() > 0) return;
         LinearLayout box = groupContainer();
         TextView t = new TextView(this);
-        t.setText("粘贴链接，开始解析\n支持抖音 · B站");
+        t.setText("粘贴链接，开始解析\n支持抖音 · B站 · 小红书");
         t.setTextSize(13);
         t.setTextColor(getColor(R.color.text_tertiary));
         t.setGravity(Gravity.CENTER);
@@ -1156,6 +1156,7 @@ showUpdateBanner(fi);
     private static String platformTag(String link) {
         if (link.contains("bilibili") || link.contains("b23.tv")
                 || link.matches("(?s).*BV[0-9A-Za-z]{10}.*")) return "B站";
+        if (link.contains("xiaohongshu") || link.contains("xhslink")) return "小红";
         return "抖";
     }
 

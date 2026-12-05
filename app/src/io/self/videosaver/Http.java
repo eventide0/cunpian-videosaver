@@ -66,6 +66,47 @@ public final class Http {
         }
     }
 
+    /**
+     * GET 版单跳取 Location。坑（2026-12-05 小红书实测）：xhslink 短链对 HEAD 回 404、
+     * 只对 GET 给 30x+Location——这类短链服务必须用 GET 探跳转。
+     */
+    public static String locationOfViaGet(String url, Map<String, String> headers) {
+        HttpURLConnection c = null;
+        try {
+            c = open(url, "GET", headers, false);
+            int code = c.getResponseCode();
+            if (code >= 300 && code < 400) return c.getHeaderField("Location");
+            return null;
+        } catch (IOException e) {
+            return null;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    /** GET 版逐跳跟重定向（同上，给只认 GET 的短链/网关用）。返回最终 URL；失败返回已到达的地址。 */
+    public static String resolveRedirectsViaGet(String url, Map<String, String> headers, int maxHops) {
+        String cur = url;
+        for (int i = 0; i < maxHops; i++) {
+            HttpURLConnection c = null;
+            try {
+                c = open(cur, "GET", headers, false);
+                int code = c.getResponseCode();
+                String loc = c.getHeaderField("Location");
+                if (code >= 300 && code < 400 && loc != null) {
+                    cur = absolutize(cur, loc);
+                    continue;
+                }
+                return cur;
+            } catch (IOException e) {
+                return cur;
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }
+        return cur;
+    }
+
     public static String get(String url, Map<String, String> headers, boolean followRedirects) throws IOException {
         return body(open(url, "GET", headers, followRedirects));
     }

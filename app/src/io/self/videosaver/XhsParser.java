@@ -1,0 +1,284 @@
+package io.self.videosaver;
+
+import android.net.Uri;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * 小红书解析器（2026-12-05 PC 侧实测，探针 scripts/probe_xhs_page.py）：
+ * 短链(xhslink.com|cn)第一跳 Location 就是完整笔记地址（xsec_token 在上面）→
+ * 移动 UA 拉详情页 SSR(__INITIAL_STATE__) → noteData.data.noteData →
+ * 视频：video.media.stream.h264[0].masterUrl（h265 兜底）；图文：imageList[].url（!h5_1080jpg JPEG）。
+ * 坑：
+ *  1. 桌面 UA 会被 302 到登录页，必须用移动 UA；移动 UA 全程 200 直出，不需要 Cookie。
+ *  2. __INITIAL_STATE__ 是 JS 对象不是 JSON，混着 undefined，要先替换成 null 再解析。
+ *  3. 死笔记/旧 token → 302 到 404-sec（error_code=300031）；无 token → 200 但 data:{} 空注水。
+ *     两种都要单独报错，别笼统说"解析失败"。
+ *  4. 视频流/图片 CDN（sns-video-v6/sns-webpic-qc.xhscdn.com）裸请求可下，不要 Referer。
+ *  5. xsec_source 换了没用（token 绑上下文），别瞎重拼参数，保留分享链接原样最稳。
+ *  6. 不碰 /api/sns/web/v1/feed 等要 x-s 签名的接口——与抖音 SSR 路线同一哲学。
+ */
+public class XhsParser implements Parser {
+
+    /** 笔记 id 是 24 位十六进制（Mongo ObjectId 风格），四种路径形态都认。 */
+    private static final Pattern NOTE_IN_URL = Pattern.compile(
+            "/(?:explore|discovery/item|search_result|user/profile/[^/?#]+)/([0-9a-fA-F]{24})");
+    private static final Pattern INITIAL_STATE =
+            Pattern.compile("window\\.__INITIAL_STATE__\\s*=\\s*(\\{.*?\\})\\s*</script>", Pattern.DOTALL);
+    /** 页面自身的错误标记：死笔记 302 到 /404/sec 带 300031；风控页另有"当前环境异常"。 */
+    private static final Pattern PAGE_ERROR =
+            Pattern.compile("当前笔记暂时无法浏览|当前环境异常|请完成验证");
+    private static final Pattern REDIRECT_PATH = Pattern.compile("[?&]redirectPath=([^&]+)");
+
+    /** 抖音 avc1 盒可能在 8KB 之后，小红书同样档位结构，探针头取 64KB。 */
+    private static final int PROBE_HEAD_BYTES = 64 * 1024;
+
+    @Override
+    public boolean match(String url) {
+        return url.contains("xiaohongshu.com") || url.contains("xhslink.com")
+                || url.contains("xhslink.cn");
+    }
+
+    @Override
+    public ParseResult parse(String rawText) throws Exception {
+        String url = DouyinParser.firstUrl(rawText);
+        Map<String, String> h = new HashMap<>();
+        h.put("User-Agent", Http.MOBILE_UA);
+
+        // 1) 笔记地址：原文里直接认得出来就不走跳转（省一次往返）
+        String noteUrl = url;
+        if (!NOTE_IN_URL.matcher(url).find()) {
+            // xhslink 短链：对 HEAD 回 404，只对 GET 给 30x——必须 GET 探跳转（2026-12-05 真机实测）
+            String loc = Http.locationOfViaGet(url, h);
+            if (loc == null || !NOTE_IN_URL.matcher(loc).find()) {
+                // GET 单跳没解出再兜底：跟完全程（可能落到 /404 或登录页），从 redirectPath 参数里抢救
+                String fin = Http.resolveRedirectsViaGet(url, h, 5);
+                String cand = fin;
+                Matcher rp = REDIRECT_PATH.matcher(fin);
+                if (rp.find()) {
+                    try {
+                        String decoded = Uri.decode(rp.group(1));
+                        if (NOTE_IN_URL.matcher(decoded).find()) cand = decoded;
+                    } catch (Exception ignored) {}
+                }
+                if (NOTE_IN_URL.matcher(cand).find()) {
+                    noteUrl = cand;
+                } else if (loc != null && !loc.contains("xiaohongshu.com")) {
+                    noteUrl = loc;   // 解不出笔记地址就保留第一跳，让下面的报错带上线索
+                }
+            } else {
+                noteUrl = loc;
+            }
+        }
+        Matcher nm = NOTE_IN_URL.matcher(noteUrl);
+        if (!nm.find()) {
+            throw new Exception("没找到笔记 id（支持小红书 App 分享文本 / xhslink 短链 / "
+                    + "www.xiaohongshu.com 笔记链接）：" + noteUrl);
+        }
+        String noteId = nm.group(1);
+        Log.i("CunPian", "XHS noteId=" + noteId + " url=" + noteUrl);
+
+        // 2) 拉详情页 SSR：原址 → explore → discovery 三形态降级（同一 token，不同路径壳）
+        JSONObject note = null;
+        String lastHtml = "";
+        for (String f : buildForms(noteUrl, noteId)) {
+            String html = Http.get(f, h, false);
+            lastHtml = html;
+            note = extractNote(html);
+            if (note != null) break;
+            Log.i("CunPian", "XHS form miss: " + f);
+        }
+
+        if (note == null) {
+            // 3) 错误分类：页面明说笔记不可用 / 链接缺 token / 结构空了
+            if (PAGE_ERROR.matcher(lastHtml).find()) {
+                throw new Exception("当前笔记暂时无法浏览（可能已删除、仅作者可见或链接太旧）");
+            }
+            if (paramOf(noteUrl, "xsec_token").isEmpty()) {
+                throw new Exception("这条链接缺 xsec_token（小红书 2024 年起凭它放行匿名访问），"
+                        + "请用小红书 App 的「分享 → 复制链接」完整文本重试");
+            }
+            throw new Exception("小红书页面里没有笔记数据（可能已删除、仅登录可见或页面改版）");
+        }
+
+        ParseResult r = new ParseResult();
+        r.platform = "小红书";
+        r.title = note.optString("title", "").trim();
+        if (r.title.isEmpty()) {
+            // 小红书很多笔记没有独立标题，取正文第一行
+            String desc = note.optString("desc", "").trim();
+            if (!desc.isEmpty()) {
+                for (String line : desc.split("\n")) {
+                    if (!line.trim().isEmpty()) { r.title = line.trim(); break; }
+                }
+            }
+        }
+        if (r.title.isEmpty()) r.title = "小红书笔记";
+        JSONObject user = note.optJSONObject("user");
+        if (user != null) {
+            r.author = user.optString("nickName", "");
+            if (r.author.isEmpty()) r.author = user.optString("nickname", "");
+        }
+
+        JSONArray images = note.optJSONArray("imageList");
+        if (images != null && images.length() > 0) {
+            JSONObject im0 = images.optJSONObject(0);
+            if (im0 != null) {
+                String cu = https(im0.optString("url", ""));
+                if (cu.isEmpty()) cu = https(im0.optString("urlDefault", ""));
+                r.cover = cu.isEmpty() ? null : cu;
+            }
+        }
+
+        // 4) 视频笔记：video.media.stream，h264（avc1 通用档）优先，h265 只做兜底——
+        //    两档同清晰度，都摆出来只会让人分不清该下哪个（同抖音"只要一条"的原则）
+        JSONObject video = note.optJSONObject("video");
+        boolean gotVideo = false;
+        if (video != null) {
+            JSONObject media = video.optJSONObject("media");
+            JSONObject stream = media != null ? media.optJSONObject("stream") : null;
+            JSONObject entry = stream != null ? firstStreamEntry(stream, "h264") : null;
+            if (entry == null && stream != null) entry = firstStreamEntry(stream, "h265");
+            if (entry != null) {
+                String vu = https(entry.optString("masterUrl", ""));
+                if (vu.isEmpty()) {
+                    JSONArray bak = entry.optJSONArray("backupUrls");
+                    if (bak != null && bak.length() > 0) vu = https(bak.optString(0, ""));
+                }
+                if (!vu.isEmpty()) {
+                    // 档位探测拿真实宽高/大小；探测失败用 SSR 自带宽高兜底
+                    int w = entry.optInt("width", 0), hh = entry.optInt("height", 0);
+                    Http.VideoInfo vi = null;
+                    try { vi = Http.probeVideo(vu, h, PROBE_HEAD_BYTES); } catch (Exception ignored) {}
+                    if (vi != null && vi.width > 0) { w = vi.width; hh = vi.height; }
+                    String label = (w > 0 && hh > 0) ? "视频 " + w + "x" + hh : "视频";
+                    Log.i("CunPian", "XHS TIER picked=" + label + " bytes=" + (vi == null ? 0 : vi.bytes)
+                            + " codec=" + (vi == null ? "-" : vi.codec));
+                    r.items.add(new Parser.MediaItem(label, vu, "video", "mp4", null));
+                    gotVideo = true;
+                }
+            }
+        }
+
+        // 5) 图文笔记：imageList 全量给（!h5_1080jpg JPEG，实测魔数 ffd8）；实况照片尽力带视频。
+        //    视频笔记的 imageList[0] 只是海报帧，有视频就不再摆成"图片 1"。
+        int liveCount = 0, liveGot = 0;
+        if (!gotVideo && images != null) {
+            for (int i = 0; i < images.length() && i < 40; i++) {
+                JSONObject im = images.optJSONObject(i);
+                if (im == null) continue;
+                // livePhoto 移动 SSR 是布尔 true，桌面 SSR 是对象——false 不能算实况
+                Object lpv = im.opt("livePhoto");
+                JSONObject lp = (lpv instanceof JSONObject) ? (JSONObject) lpv : null;
+                boolean live = lp != null || Boolean.TRUE.equals(lpv);
+                if (live) liveCount++;
+                String iu = https(im.optString("url", ""));
+                if (iu.isEmpty()) iu = https(im.optString("urlDefault", ""));
+                if (!iu.isEmpty()) {
+                    r.items.add(new Parser.MediaItem("图片 " + (i + 1), iu, "image", "jpg", null));
+                }
+                // 实况照片的视频流：桌面 SSR 在 livePhoto.stream，移动 SSR 可能在 image 项的 stream——都试
+                JSONObject vsrc = im.optJSONObject("stream");
+                if (vsrc == null && lp != null) vsrc = lp.optJSONObject("stream");
+                if (vsrc == null && lp != null) vsrc = lp.optJSONObject("video");
+                if (vsrc != null) {
+                    JSONObject ve = firstStreamEntry(vsrc, "h264");
+                    if (ve == null) ve = firstStreamEntry(vsrc, "h265");
+                    String vu = ve != null ? https(ve.optString("masterUrl", "")) : "";
+                    if (!vu.isEmpty()) {
+                        r.items.add(new Parser.MediaItem("实况 " + (liveGot + 1) + " 视频", vu,
+                                "video", "mp4", null));
+                        liveGot++;
+                    }
+                }
+            }
+        }
+        if (liveCount > 0 && liveGot == 0) {
+            r.note = "这条含实况照片（" + liveCount + " 张）：实况视频小红书没在分享页里给，只能存静态图。";
+        }
+
+        if (r.items.isEmpty()) throw new Exception("解析到笔记但没有可下载的媒体（可能页面改版）");
+        return r;
+    }
+
+    /** 拉页形态：分享链接原样优先（token 绑上下文，别改参数），再补 explore/discovery 两个壳。 */
+    private static String[] buildForms(String noteUrl, String noteId) {
+        LinkedHashSet<String> forms = new LinkedHashSet<>();
+        forms.add(noteUrl);
+        String token = paramOf(noteUrl, "xsec_token");
+        if (!token.isEmpty()) {
+            String suffix = "?xsec_token=" + token;
+            String source = paramOf(noteUrl, "xsec_source");
+            if (!source.isEmpty()) suffix += "&xsec_source=" + source;
+            forms.add("https://www.xiaohongshu.com/explore/" + noteId + suffix);
+            forms.add("https://www.xiaohongshu.com/discovery/item/" + noteId + suffix);
+        }
+        return forms.toArray(new String[0]);
+    }
+
+    /** 从 SSR 里抠笔记对象：移动 H5 结构 noteData.data.noteData；桌面结构 noteDetailMap 兜底。 */
+    private static JSONObject extractNote(String html) {
+        Matcher m = INITIAL_STATE.matcher(html);
+        if (!m.find()) return null;
+        String raw = m.group(1)
+                .replaceAll("\\bundefined\\b", "null")
+                .replaceAll("\\bNaN\\b", "null")
+                .replaceAll("\\bInfinity\\b", "null");
+        try {
+            JSONObject root = new JSONObject(raw);
+            JSONObject nd = root.optJSONObject("noteData");
+            JSONObject data = nd != null ? nd.optJSONObject("data") : null;
+            JSONObject note = data != null ? data.optJSONObject("noteData") : null;
+            if (note != null && !note.optString("noteId", "").isEmpty()) return note;
+            JSONObject ndm = root.optJSONObject("noteDetailMap");
+            if (ndm != null) {
+                Iterator<String> keys = ndm.keys();
+                while (keys.hasNext()) {
+                    JSONObject wrap = ndm.optJSONObject(keys.next());
+                    JSONObject n = wrap != null ? wrap.optJSONObject("note") : null;
+                    if (n != null && !n.optString("noteId", "").isEmpty()) return n;
+                }
+            }
+        } catch (Exception e) {
+            Log.i("CunPian", "XHS state parse fail: " + e);
+        }
+        return null;
+    }
+
+    /** stream.{codec}[] 里取第一条带直链的档位项（masterUrl 空了退 backupUrls[0]）。 */
+    private static JSONObject firstStreamEntry(JSONObject stream, String codec) {
+        JSONArray arr = stream.optJSONArray(codec);
+        if (arr == null) return null;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject s = arr.optJSONObject(i);
+            if (s == null) continue;
+            if (!s.optString("masterUrl", "").isEmpty()) return s;
+            JSONArray bak = s.optJSONArray("backupUrls");
+            if (bak != null && bak.length() > 0 && !bak.optString(0, "").isEmpty()) return s;
+        }
+        return null;
+    }
+
+    /** targetSdk 34 默认禁 cleartext：小红书 CDN 全线支持 https，http:// 一律升级（2026-12-05 实测 200/206）。 */
+    private static String https(String u) {
+        return (u != null && u.startsWith("http://")) ? "https://" + u.substring(7) : u;
+    }
+
+    /** 取 URL 里某个参数原值（保留百分号编码，不解码——token 语义不变）。 */
+    private static String paramOf(String url, String name) {
+        int q = url.indexOf('?');
+        if (q < 0) return "";
+        Matcher m = Pattern.compile("(?:^|&)" + Pattern.quote(name) + "=([^&]*)")
+                .matcher(url.substring(q + 1));
+        return m.find() ? m.group(1) : "";
+    }
+}
