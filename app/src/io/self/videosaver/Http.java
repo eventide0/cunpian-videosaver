@@ -449,4 +449,29 @@ public final class Http {
             return base;
         }
     }
+
+    /** 按实际短边给档位名：多少就标多少，不看接口自称的档位。 */
+    public static String tierName(int w, int h) {
+        int s = Math.min(w, h);
+        if (s >= 2000) return "4K";
+        if (s >= 1080) return "1080P";
+        if (s >= 720) return "720P";
+        if (s >= 540) return "540P";
+        if (s >= 360) return "360P";
+        return "";
+    }
+
+    public static String sizeText(long bytes) {
+        if (bytes <= 0) return "";
+        if (bytes >= 1048576L) {
+            return String.format(java.util.Locale.US, "%.1fM", bytes / 1048576.0);
+        }
+        return (bytes / 1024L) + "K";
+    }
+
+    /** 「视频 1080x1920 2.6M」；宽高未知时只给「视频」。 */
+    public static String tierLabel(int w, int h, long bytes) {
+        if (w <= 0 || h <= 0) return "视频";
+        return "视频 " + w + "x" + h + (bytes > 0 ? " " + sizeText(bytes) : "");
+    }
 }

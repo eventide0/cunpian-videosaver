@@ -196,7 +196,7 @@ public class XhsParser implements Parser {
                     boolean dup = false;
                     for (int[] d : tierDims) if (d[0] == w && d[1] == hh) { dup = true; break; }
                     if (dup) continue;   // 同分辨率不重复摆
-                    String label = (w > 0 && hh > 0) ? "视频 " + w + "x" + hh : "视频";
+                    String label = Http.tierLabel(w, hh, vi == null ? 0 : vi.bytes);
                     Log.i("CunPian", "XHS TIER picked=" + label + " bytes=" + (vi == null ? 0 : vi.bytes)
                             + " codec=" + (vi == null ? "-" : vi.codec));
                     r.items.add(new Parser.MediaItem(label, vu, "video", "mp4", null));
@@ -225,12 +225,10 @@ public class XhsParser implements Parser {
                     boolean dup = false;
                     for (int[] d : tierDims) if (d[0] == ow && d[1] == oh) { dup = true; break; }
                     if (!dup) {
-                        String label = "视频 原画 " + ow + "x" + oh;
+                        String label = Http.tierLabel(ow, oh, vi.bytes);
                         r.items.add(new Parser.MediaItem(label, u, "video", "mp4", null));
                         gotVideo = true;
                         Log.i("CunPian", "XHS TIER origin=" + label + " bytes=" + vi.bytes);
-                        r.note = "另给了「原画」档：作者上传的原始画质（本条约 " + (vi.bytes / 1048576)
-                                + " MB），比小红书网页播放的 720p 清晰得多；流量敏感就用上面的普通档。";
                     }
                     break;   // 第一台可达主机即用
                 }

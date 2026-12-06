@@ -290,10 +290,7 @@ public class DouyinParser implements Parser {
             Http.VideoInfo vi = infos.get(i);
             String label = "视频 无水印";
             if (vi != null && vi.height > 0) {
-                String tier = tierName(vi.width, vi.height);
-                label = "视频 " + (tier.isEmpty() ? "" : tier + " ")
-                        + vi.width + "x" + vi.height
-                        + (vi.bytes > 0 ? " " + sizeText(vi.bytes) : "");
+                label = Http.tierLabel(vi.width, vi.height, vi.bytes);
             }
             out.add(new Parser.MediaItem(label, urls.get(i), "video", "mp4", null));
             Log.i("CunPian", "TIER item=" + label + " bytes=" + (vi == null ? 0 : vi.bytes)
@@ -304,25 +301,6 @@ public class DouyinParser implements Parser {
             out.add(new Parser.MediaItem("视频 无水印", base, "video", "mp4", null));
         }
         return out;
-    }
-
-    /** 按实际短边给档位名（接口自称的档位不可信，只用实测宽高推）。 */
-    private static String tierName(int w, int h) {
-        int s = Math.min(w, h);
-        if (s >= 2000) return "4K";
-        if (s >= 1080) return "1080P";
-        if (s >= 720) return "720P";
-        if (s >= 540) return "540P";
-        if (s >= 360) return "360P";
-        return "";
-    }
-
-    private static String sizeText(long bytes) {
-        if (bytes <= 0) return "";
-        if (bytes >= 1048576L) {
-            return String.format(java.util.Locale.US, "%.1fM", bytes / 1048576.0);
-        }
-        return (bytes / 1024L) + "K";
     }
 
     private static String fetchSharePage(String kind, String id, String ttwid) throws Exception {
