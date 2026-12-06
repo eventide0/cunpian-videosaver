@@ -17,6 +17,12 @@ import java.util.zip.GZIPInputStream;
 /** 极简 HTTP 工具：只做 GET/POST + 手动跟随重定向 + 收 Set-Cookie。 */
 public final class Http {
 
+    /** moov 在文件尾时，从尾部补读的字节数。 */
+    private static final int TAIL_BYTES = 512 * 1024;
+
+    /** moov 整段最多取这么大；实测抖音一条 73MB 的视频 moov 约 518KB。 */
+    private static final int MOOV_MAX = 4 * 1024 * 1024;
+
     /** Bitmap 像素预算：解码后不超过这个像素数（4M px ≈ 16MB ARGB_8888），防止大图整张解码把内存打爆。 */
     private static final long MAX_PIXELS = 4L * 1024 * 1024;
 
@@ -289,9 +295,74 @@ public final class Http {
             }
             byte[] head = bos.toByteArray();
             int[] wh = mp4Wh(head);
+            if (wh == null) wh = moovWh(url, headers, head, vi.bytes);
             if (wh != null) { vi.width = wh[0]; vi.height = wh[1]; }
             vi.codec = codecOf(head);
+            if (vi.width == 0 && vi.bytes > headBytes) {
+                // moov 在文件尾的视频：头部找不到，改读尾部再解析一次
+                long start = Math.max(0L, vi.bytes - TAIL_BYTES);
+                try {
+                    byte[] tail = fetchRange(url, headers, start, vi.bytes - 1, TAIL_BYTES);
+                    int[] tw = mp4Wh(tail);
+                    if (tw != null) { vi.width = tw[0]; vi.height = tw[1]; }
+                    if (vi.codec == null) vi.codec = codecOf(tail);
+                } catch (IOException ignored) {}
+            }
             return vi;
+        } finally {
+            try { if (in != null) in.close(); } catch (IOException ignored) {}
+            c.disconnect();
+        }
+    }
+
+    /**
+     * 头 64KB 里只有音频轨的 stsd 时（moov 有几百 KB，视频轨排在其后），
+     * 按 moov 盒声明的长度整段取回来再解析。
+     */
+    private static int[] moovWh(String url, Map<String, String> headers, byte[] head, long total) {
+        if (head == null || total <= 0) return null;
+        int p = 0;
+        while (p + 8 <= head.length) {
+            long size = ((head[p] & 0xffL) << 24) | ((head[p + 1] & 0xffL) << 16)
+                    | ((head[p + 2] & 0xffL) << 8) | (head[p + 3] & 0xffL);
+            String type = new String(head, p + 4, 4, java.nio.charset.StandardCharsets.ISO_8859_1);
+            if ("moov".equals(type)) {
+                if (size < 16 || p + size <= head.length) return null;   // 头里就是完整 moov，问题不在这
+                long end = Math.min(total - 1, p + size - 1);
+                try {
+                    return mp4Wh(fetchRange(url, headers, p, end, MOOV_MAX));
+                } catch (IOException e) {
+                    return null;
+                }
+            }
+            if (size < 8) return null;
+            p += (int) size;
+        }
+        return null;
+    }
+
+    /** 取指定区间字节，用于 moov 不在 64KB 头里的视频。 */
+    private static byte[] fetchRange(String url, Map<String, String> headers, long start, long end, int maxBytes)
+            throws IOException {
+        Map<String, String> h = new HashMap<String, String>();
+        if (headers != null) h.putAll(headers);
+        h.put("Range", "bytes=" + start + "-" + end);
+        HttpURLConnection c = open(url, "GET", h, true);
+        InputStream in = null;
+        try {
+            int code = c.getResponseCode();
+            in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            if (in == null) throw new IOException("HTTP " + code + " 无响应体");
+            long want = Math.min(end - start + 1, maxBytes);
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            long total = 0;
+            int n;
+            while (total < want && (n = in.read(buf, 0, (int) Math.min(buf.length, want - total))) > 0) {
+                bos.write(buf, 0, n);
+                total += n;
+            }
+            return bos.toByteArray();
         } finally {
             try { if (in != null) in.close(); } catch (IOException ignored) {}
             c.disconnect();

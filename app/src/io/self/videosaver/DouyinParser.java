@@ -291,6 +291,9 @@ public class DouyinParser implements Parser {
             String label = "视频 无水印";
             if (vi != null && vi.height > 0) {
                 label = Http.tierLabel(vi.width, vi.height, vi.bytes);
+            } else if (vi != null && vi.bytes > 0) {
+                // 分辨率没解析出来时至少标体积，两档还能分得开
+                label = "视频 无水印 " + Http.sizeText(vi.bytes);
             }
             out.add(new Parser.MediaItem(label, urls.get(i), "video", "mp4", null));
             Log.i("CunPian", "TIER item=" + label + " bytes=" + (vi == null ? 0 : vi.bytes)
