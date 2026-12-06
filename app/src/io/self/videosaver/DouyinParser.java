@@ -139,7 +139,7 @@ public class DouyinParser implements Parser {
                 } else if (!uri.isEmpty()) {
                     // 只要无水印那一条：带水印的 playwm 口实测更差（多 3 秒片头、只有 720p、码率更低），
                     // 没人要带水印的版本，摆在结果里反而让人分不清该下哪个。
-                    r.items.add(pickBestVideo(uri, video));
+                    r.items.addAll(videoTiers(uri, video));
                 }
             }
         }
@@ -170,9 +170,10 @@ public class DouyinParser implements Parser {
                     JSONObject ipa = iv.optJSONObject("play_addr");
                     String iuri = ipa != null ? ipa.optString("uri", "") : "";
                     if (!iuri.isEmpty() && !iuri.startsWith("http")) {
-                        Parser.MediaItem mv = pickBestVideo(iuri, iv);
-                        mv.label = mv.label.replaceFirst("视频", "视频 " + (i + 1));
-                        r.items.add(mv);
+                        for (Parser.MediaItem mv : videoTiers(iuri, iv)) {
+                            mv.label = mv.label.replaceFirst("视频", "视频 " + (i + 1));
+                            r.items.add(mv);
+                        }
                         gotClipVideo = true;
                         continue;
                     }
@@ -223,15 +224,14 @@ public class DouyinParser implements Parser {
     private static final int PROBE_HEAD_BYTES = 64 * 1024;
 
     /**
-     * 挑画质最高的一档视频直链。
+     * 列出这条视频能拿到的所有档位，每档一项，由用户自己选。
      *
-     * 坑（2026-12-02 实测）：抖音 play 接口**不带 ratio 时默认只给 720p 档**，
-     * 原生 1080p/1440p 的视频会被降一档，看着比 App 里糊得多；
-     * 但 `ratio=1080p` 对**原生只有 720p** 的视频又会反降成 540p 档（576x1024），
-     * 比默认档还差。所以：原生宽度大于 720 才去探 1080p 档，探到 ≥1080p 就用它，
-     * 否则退回默认档。
+     * 坑（2026-12-02 实测）：抖音 play 接口不带 ratio 时默认只给 720p 档，
+     * 原生 1080p/1440p 的视频会被降一档；但 `ratio=1080p` 对原生只有 720p 的视频
+     * 又会反降成 540p 档（576x1024），比默认档还差。
+     * 所以：原生短边大于 720 才去探 1080p 档，两档分辨率相同就只留一项。
      */
-    private static Parser.MediaItem pickBestVideo(String uri, JSONObject video) {
+    private static java.util.List<Parser.MediaItem> videoTiers(String uri, JSONObject video) {
         Map<String, String> dh = new HashMap<>();
         dh.put("User-Agent", Http.MOBILE_UA);
         dh.put("Referer", "https://www.douyin.com/");
@@ -240,54 +240,65 @@ public class DouyinParser implements Parser {
         int nativeH = video.optInt("height", 0);
         int nativeShort = (nativeW > 0 && nativeH > 0) ? Math.min(nativeW, nativeH) : nativeW;
 
-        String bestUrl = null;
-        Http.VideoInfo best = null;
-        String cand1080Url = null;
-        Http.VideoInfo cand1080 = null;
+        java.util.List<String> urls = new java.util.ArrayList<>();
+        java.util.List<Http.VideoInfo> infos = new java.util.ArrayList<>();
 
+        // 默认档
+        String defUrl = Http.locationOf(base, dh);
+        if (defUrl != null) {
+            Http.VideoInfo vi = null;
+            try { vi = Http.probeVideo(defUrl, dh, PROBE_HEAD_BYTES); } catch (Exception ignored) {}
+            urls.add(defUrl);
+            infos.add(vi);
+        }
+        // 高清档：原生短边 > 720 才有意义（按短边判定，竖屏 720x1280 的 height 也是 1280）
         if (nativeShort > 720) {
-            // 原生短边 > 720 → 可能存在 1080p 档，先探 ratio=1080p；
-            // 按短边判定（竖屏 720x1280 的 height 也是 1280，不能只看 height>=1080）
             String u = Http.locationOf(base + "&ratio=1080p", dh);
             if (u != null) {
                 Http.VideoInfo vi = null;
                 try { vi = Http.probeVideo(u, dh, PROBE_HEAD_BYTES); } catch (Exception ignored) {}
-                int shortEdge = (vi != null && vi.width > 0 && vi.height > 0)
-                        ? Math.min(vi.width, vi.height) : 0;
-                if (shortEdge >= 1080) {
-                    bestUrl = u;
-                    best = vi;
-                } else {
-                    cand1080Url = u;
-                    cand1080 = vi;
-                }
+                urls.add(u);
+                infos.add(vi);
             }
         }
-        if (bestUrl == null) {
-            // 默认档（也覆盖"1080p 档被降级到 540p"的情况）
-            String u = Http.locationOf(base, dh);
-            if (u != null) {
-                Http.VideoInfo vi = null;
-                try { vi = Http.probeVideo(u, dh, PROBE_HEAD_BYTES); } catch (Exception ignored) {}
-                bestUrl = u;
-                best = vi;
+
+        // 同分辨率只留一项；按像素升序排列，最后一档最清晰
+        java.util.List<Integer> keep = new java.util.ArrayList<>();
+        for (int i = 0; i < urls.size(); i++) {
+            Http.VideoInfo vi = infos.get(i);
+            boolean dup = false;
+            for (int k : keep) {
+                Http.VideoInfo o = infos.get(k);
+                if (vi != null && o != null && vi.width > 0 && o.width > 0
+                        && vi.width == o.width && vi.height == o.height) { dup = true; break; }
             }
-            // 极少数场景默认档像素反而低于刚才探到的 1080p 候选（如 960p vs 720p），取像素高者
-            if (cand1080Url != null && cand1080 != null) {
-                long pCand = (long) cand1080.width * cand1080.height;
-                long pDef = (best == null) ? 0L : (long) best.width * best.height;
-                if (pCand > pDef || (pCand == pDef && cand1080.bytes > (best == null ? 0L : best.bytes))) {
-                    bestUrl = cand1080Url;
-                    best = cand1080;
-                }
-            }
+            if (!dup) keep.add(i);
         }
-        if (bestUrl == null) bestUrl = base;   // 全失败就退回 play 地址（下载时再跟 302）
-        String label = "视频 无水印";
-        if (best != null && best.height > 0) label = "视频 无水印 " + best.width + "x" + best.height;
-        Log.i("CunPian", "TIER picked=" + label + " bytes=" + (best == null ? 0 : best.bytes)
-                + " codec=" + (best == null ? "-" : best.codec));
-        return new Parser.MediaItem(label, bestUrl, "video", "mp4", null);
+        // 按像素升序（候选最多两个，但用 Comparator 保持通用；不用 lambda：android.jar 里没有 LambdaMetafactory）
+        java.util.Collections.sort(keep, new java.util.Comparator<Integer>() {
+            @Override
+            public int compare(Integer a, Integer b) {
+                Http.VideoInfo x = infos.get(a), y = infos.get(b);
+                long px = (x == null) ? 0L : (long) x.width * x.height;
+                long py = (y == null) ? 0L : (long) y.width * y.height;
+                return px < py ? -1 : (px == py ? 0 : 1);
+            }
+        });
+
+        java.util.List<Parser.MediaItem> out = new java.util.ArrayList<>();
+        for (int i : keep) {
+            Http.VideoInfo vi = infos.get(i);
+            String label = "视频 无水印";
+            if (vi != null && vi.height > 0) label = "视频 无水印 " + vi.width + "x" + vi.height;
+            out.add(new Parser.MediaItem(label, urls.get(i), "video", "mp4", null));
+            Log.i("CunPian", "TIER item=" + label + " bytes=" + (vi == null ? 0 : vi.bytes)
+                    + " codec=" + (vi == null ? "-" : vi.codec));
+        }
+        if (out.isEmpty()) {
+            // 全失败就退回 play 地址（下载时再跟 302）
+            out.add(new Parser.MediaItem("视频 无水印", base, "video", "mp4", null));
+        }
+        return out;
     }
 
     private static String fetchSharePage(String kind, String id, String ttwid) throws Exception {
