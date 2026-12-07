@@ -5,6 +5,7 @@ import android.util.Log;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -76,6 +77,8 @@ public class DouyinParser implements Parser {
                 || resolved.contains("contains_video_type_clip=1")
                 || url.contains("contains_video_type_clip=1");
         final JSONArray[] webImgs = new JSONArray[1];
+        /** 并行接口被内容策略过滤时留下的原因码（story_25_filter = 限时日常），用于事后说人话。 */
+        final String[] webFilter = new String[1];
         Thread webThread = null;
         if (webId != null && webHint) {
             webThread = new Thread(new Runnable() { @Override public void run() {
@@ -83,6 +86,8 @@ public class DouyinParser implements Parser {
                     JSONObject root = DouyinWebApi.detail(webId);
                     JSONObject det = root.optJSONObject("aweme_detail");
                     if (det != null) webImgs[0] = det.optJSONArray("images");
+                } catch (DouyinWebApi.FilterException fe) {
+                    webFilter[0] = fe.reason;      // 过滤不是网络问题，要留下来报给用户
                 } catch (Exception ignored) {
                     // 拿不到就走分享页那条路，不算解析失败
                 }
@@ -100,27 +105,71 @@ public class DouyinParser implements Parser {
 
             String html = fetchSharePage(kind, id, ttwid);
             item = extractFirstItem(html);
-            if (item == null && !"note".equals(kind)) {      // 视频页拿不到时换图集页兜底
-                html = fetchSharePage("note", id, ttwid);
+            // 验证码壳说明这个 IP/会话已被风控：换 note 页只会再撞一次壳，白等一个往返。
+            boolean captchaShell = PAGE_ERROR.matcher(html).find();
+            if (item == null && !captchaShell && !"note".equals(kind)) {
+                html = fetchSharePage("note", id, ttwid);   // 视频页拿不到时换图集页兜底
                 item = extractFirstItem(html);
             }
             if (item == null) {
                 sTtwid = null;                              // 关键：失效即丢弃
-                lastErr = PAGE_ERROR.matcher(html).find()
-                        ? "分享页返回错误页（ttwid 被风控或视频已被删）"
+                lastErr = captchaShell
+                        ? "分享页返回验证码壳（当前网络/IP 被抖音风控，换网络再试）"
                         : "分享页里没有视频数据（页面结构可能改版）";
+                if (captchaShell) break;                     // 验证码壳重试也是壳，别再来一轮
             }
         }
-        if (item == null) throw new Exception(lastErr != null ? lastErr : "分享页解析失败");
 
-        // 并行的网页版请求收尾（最多等 8 秒，别无限等）
+        // 并行的网页版请求收尾。detail 本身已经带短超时（5s/8s），这里只需兜住线程调度，
+        // 等太久没有意义：拿不到就是拿不到，用户不该为一个兜底请求多等 8 秒。
         if (webThread != null) {
-            try { webThread.join(8000); } catch (InterruptedException ignored) {}
+            try { webThread.join(2500); } catch (InterruptedException ignored) {}
+        }
+
+        // 分享页没数据时的兜底，两级：
+        //   ① 网页版 detail 接口（纯访客签名）—— 普通作品有效；
+        //   ② App 端 detail 接口（六神签名，匿名可用）—— 限时日常只有它给数据。
+        String detailErr = null;
+        boolean fromDetail = false;
+        if (item == null) {
+            if (webFilter[0] == null) {
+                try {
+                    JSONObject root = DouyinWebApi.detail(id);
+                    JSONObject det = root.optJSONObject("aweme_detail");
+                    if (det != null) {
+                        item = det;
+                        fromDetail = true;
+                    }
+                } catch (DouyinWebApi.FilterException fe) {
+                    webFilter[0] = fe.reason;      // 网页端明确拒绝（story_* / 私密），转 App 端再试
+                } catch (Exception e) {
+                    detailErr = e.getMessage();
+                }
+            }
+            // 网页端不下发（story_25_filter）或整体失败 → 走 App 端。普通作品走不到这里。
+            if (item == null) {
+                JSONObject appRoot = DouyinAppApi.detail(id);
+                JSONObject det = appRoot == null ? null : appRoot.optJSONObject("aweme_detail");
+                if (det != null) {
+                    item = det;
+                    fromDetail = true;
+                }
+            }
+        }
+        if (item == null) {
+            if (webFilter[0] != null) throw new Exception(filterMessage(webFilter[0]));
+            String base = lastErr != null ? lastErr : "分享页解析失败";
+            if (detailErr != null && !detailErr.isEmpty()) {
+                base += "；网页版详情接口也没给数据（" + detailErr + "）";
+            }
+            throw new Exception(base);
         }
 
         ParseResult r = new ParseResult();
         r.platform = "抖音";
-        r.title = optString(item, "desc", "抖音视频");
+        // 「限时日常」的 desc 基本都是空的（用户直接拍、不写字），落回默认名时区分一下
+        boolean isStory = item.optInt("is_story", 0) == 1;
+        r.title = optString(item, "desc", isStory ? "抖音日常" : "抖音视频");
         r.author = "";
         JSONObject author = item.optJSONObject("author");
         if (author != null) r.author = author.optString("nickname", "");
@@ -156,7 +205,7 @@ public class DouyinParser implements Parser {
         // 那边的 images[] 里才有 images[i].video；拿不到就退回分享页的结果并如实告诉用户。
         boolean gotClipVideo = false;
         JSONArray images = webImgs[0];                       // 并行拿到的网页版媒体清单
-        if (!webTried && images == null && item.optInt("aweme_type", 0) == 2) {
+        if (!fromDetail && !webTried && images == null && item.optInt("aweme_type", 0) == 2) {
             // 链接没标是图文、但 SSR 表明是图文 → 串行补一次网页版接口
             images = webImages(item, id, true);
         }
@@ -196,6 +245,12 @@ public class DouyinParser implements Parser {
         if (hasVideoClip && !gotClipVideo) {
             // 分享页只给封面图，不给视频流 —— 如实说明，别让人以为 App 漏了
             r.note = "这条作品里夹了视频剪辑，但抖音分享页只给封面图、不给视频流，这段视频本地解析拿不到。";
+        }
+        if (isStory) {
+            // 用户看不到「限时日常」这个标签，容易以为是自己发错了；说清楚数据是从哪来的
+            String tip = "这是「限时日常」：只在抖音 App 内可见、24 小时后消失，网页端不下发；"
+                       + "本条已通过 App 端接口解析。";
+            r.note = (r.note == null || r.note.isEmpty()) ? tip : r.note + "\n" + tip;
         }
 
         if (r.items.isEmpty()) throw new Exception("解析到标题但没有可下载的媒体");
@@ -240,27 +295,44 @@ public class DouyinParser implements Parser {
         int nativeH = video.optInt("height", 0);
         int nativeShort = (nativeW > 0 && nativeH > 0) ? Math.min(nativeW, nativeH) : nativeW;
 
+        // 两档各自「取直链 + 探分辨率」互不依赖 → 并行跑，把两次往返叠成一次的时间。
+        // 默认档一定探；高清档只在原生短边 > 720 时才探（按短边判定，竖屏 720x1280 的 height 也是 1280，
+        // 原生只有 720 的加 ratio=1080p 会反降成 540p，没必要）。
+        final Map<String, String> hdh = dh;
+        final String hdbase = base;
+        final String[] defSlot = new String[1];     // 默认档：取到的直链
+        final Http.VideoInfo[] defInfo = new Http.VideoInfo[1];
+        final String[] hdSlot = new String[1];       // 高清档：取到的直链
+        final Http.VideoInfo[] hdInfo = new Http.VideoInfo[1];
+
+        Thread defT = new Thread(new Runnable() { @Override public void run() {
+            String u = Http.locationOf(hdbase, hdh);
+            if (u == null) return;
+            defSlot[0] = u;
+            try { defInfo[0] = Http.probeVideo(u, hdh, PROBE_HEAD_BYTES); } catch (Exception ignored) {}
+        }});
+        defT.start();
+
+        Thread hdT = null;
+        if (nativeShort > 720) {
+            hdT = new Thread(new Runnable() { @Override public void run() {
+                String u = Http.locationOf(hdbase + "&ratio=1080p", hdh);
+                if (u == null) return;
+                hdSlot[0] = u;
+                try { hdInfo[0] = Http.probeVideo(u, hdh, PROBE_HEAD_BYTES); } catch (Exception ignored) {}
+            }});
+            hdT.start();
+        }
+
+        try { defT.join(); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+        if (hdT != null) {
+            try { hdT.join(); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+        }
+
         java.util.List<String> urls = new java.util.ArrayList<>();
         java.util.List<Http.VideoInfo> infos = new java.util.ArrayList<>();
-
-        // 默认档
-        String defUrl = Http.locationOf(base, dh);
-        if (defUrl != null) {
-            Http.VideoInfo vi = null;
-            try { vi = Http.probeVideo(defUrl, dh, PROBE_HEAD_BYTES); } catch (Exception ignored) {}
-            urls.add(defUrl);
-            infos.add(vi);
-        }
-        // 高清档：原生短边 > 720 才有意义（按短边判定，竖屏 720x1280 的 height 也是 1280）
-        if (nativeShort > 720) {
-            String u = Http.locationOf(base + "&ratio=1080p", dh);
-            if (u != null) {
-                Http.VideoInfo vi = null;
-                try { vi = Http.probeVideo(u, dh, PROBE_HEAD_BYTES); } catch (Exception ignored) {}
-                urls.add(u);
-                infos.add(vi);
-            }
-        }
+        if (defSlot[0] != null) { urls.add(defSlot[0]); infos.add(defInfo[0]); }
+        if (hdSlot[0] != null) { urls.add(hdSlot[0]); infos.add(hdInfo[0]); }
 
         // 同分辨率只留一项；按像素升序排列，最后一档最清晰
         java.util.List<Integer> keep = new java.util.ArrayList<>();
@@ -307,10 +379,26 @@ public class DouyinParser implements Parser {
     }
 
     private static String fetchSharePage(String kind, String id, String ttwid) throws Exception {
+        String url = "https://www.iesdouyin.com/share/" + kind + "/" + id + "/";
         Map<String, String> h = new HashMap<>();
         h.put("User-Agent", Http.MOBILE_UA);
-        h.put("Cookie", "ttwid=" + ttwid);
-        return Http.get("https://www.iesdouyin.com/share/" + kind + "/" + id + "/", h, false);
+        // 分享页只带访客 ttwid，不带任何用户 Cookie（登录态链路已彻底移除）。
+        if (ttwid != null && !ttwid.isEmpty()) h.put("Cookie", "ttwid=" + ttwid);
+        return Http.get(url, h, false);
+    }
+
+    /**
+     * 把 detail 接口给的 filter_reason 翻成人话。
+     * {@code story_*} 是「限时日常」类作品：网页端一律不下发，解析靠 App 端接口。
+     * 走到这里说明 App 端也没取到 —— 最常见的原因是日常已过期（只保留 24 小时）。
+     */
+    private static String filterMessage(String reason) {
+        String r = reason == null ? "" : reason;
+        if (r.startsWith("story")) {
+            return "这条「限时日常」没取到数据：可能已过期（日常只保留 24 小时）或作者已删除。"
+                 + "刚发布的作品可以重试一次。";
+        }
+        return "抖音把这条作品过滤了（filter_reason=" + r + "）：多为私密 / 仅好友可见 / 已删除";
     }
 
     private static JSONObject extractFirstItem(String html) {

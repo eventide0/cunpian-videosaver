@@ -147,7 +147,8 @@ public final class Http {
                 Map<String, String> h = new HashMap<String, String>();
                 if (headers != null) h.putAll(headers);
                 if (committed > 0) h.put("Range", "bytes=" + committed + "-");
-                c = open(url, "GET", h, true);
+                // 下载用长超时：大文件传输间隔可能远超解析短请求的 8 秒
+                c = open(url, "GET", h, true, 10000, 20000);
                 int code = c.getResponseCode();
                 if (code == 416) {           // 偏移越界（文件已完整）：从头重来
                     committed = 0;
@@ -493,12 +494,21 @@ public final class Http {
         }
     }
 
+    /** 解析类短请求的超时：页面/接口都是小报文，连不上就该快速失败，别让用户干等 30 秒。 */
+    private static final int PARSE_CONNECT_MS = 5000;
+    private static final int PARSE_READ_MS = 8000;
+
     private static HttpURLConnection open(String url, String method, Map<String, String> headers,
                                           boolean followRedirects) throws IOException {
+        return open(url, method, headers, followRedirects, PARSE_CONNECT_MS, PARSE_READ_MS);
+    }
+
+    private static HttpURLConnection open(String url, String method, Map<String, String> headers,
+                                          boolean followRedirects, int connectMs, int readMs) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setRequestMethod(method);
-        c.setConnectTimeout(10000);
-        c.setReadTimeout(20000);
+        c.setConnectTimeout(connectMs);
+        c.setReadTimeout(readMs);
         c.setInstanceFollowRedirects(followRedirects);
         if (headers != null) {
             for (Map.Entry<String, String> e : headers.entrySet()) {

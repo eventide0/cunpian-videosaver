@@ -1,5 +1,7 @@
 package io.self.videosaver;
 
+import android.util.Log;
+
 import org.json.JSONObject;
 
 import java.util.HashMap;
@@ -56,6 +58,19 @@ final class DouyinWebApi {
     private DouyinWebApi() {}
 
     /**
+     * 作品被抖音内容策略过滤（私密 / 仅好友可见 / 限时日常未公开等）。
+     * {@code filter_reason} 就是服务端给的原因码，调用方据此说人话。
+     */
+    static final class FilterException extends Exception {
+        final String reason;
+
+        FilterException(String reason) {
+            super("detail_filter:" + reason);
+            this.reason = reason == null ? "" : reason;
+        }
+    }
+
+    /**
      * 取作品详情（返回整个响应的 JSON，含 aweme_detail）。
      * 缓存的 uifid/ttwid 失效或被风控时清空重铸再试一次；两次都失败抛异常，
      * 调用方据此决定是否降级到分享页结果。
@@ -65,6 +80,8 @@ final class DouyinWebApi {
         for (int attempt = 0; attempt < 2; attempt++) {
             try {
                 return detailOnce(awemeId);
+            } catch (FilterException fe) {
+                throw fe;          // 过滤是确定性结果，重铸 uifid 也没用
             } catch (Exception e) {
                 lastErr = e;
                 // 失效即丢弃缓存，下一轮重铸新的 uifid + ttwid
@@ -76,6 +93,8 @@ final class DouyinWebApi {
     }
 
     private static JSONObject detailOnce(String awemeId) throws Exception {
+        // 纯访客链路：uifid + ttwid 全是自己铸的。登录 Cookie 对 story 无用
+        // （抖音不向网页端下发这类作品），所以不采集、也不携带任何用户 Cookie。
         String uifid = uifid();
         String ttwid = ttwid();
 
@@ -103,18 +122,28 @@ final class DouyinWebApi {
         h.put("uifid", uifid);
         h.put("x-secsdk-web-signature", ws.signature);
         h.put("x-secsdk-web-expire", String.valueOf(nowSec));
-        if (ttwid != null && !ttwid.isEmpty()) h.put("Cookie", "ttwid=" + ttwid);
+        String cookie = (ttwid == null || ttwid.isEmpty()) ? "" : "ttwid=" + ttwid;
+        if (!cookie.isEmpty()) h.put("Cookie", cookie);
 
         String body = Http.get(DETAIL_URL + "?" + ws.signedQuery, h, true);
+        Log.i("CunPian", "WEB_DETAIL bodyLen=" + (body == null ? -1 : body.length())
+                + " head=" + (body == null ? "" : body.substring(0, Math.min(120, body.length()))));
         if (body == null || body.isEmpty()) {
             throw new Exception("网页版详情接口返回空（多半是缺 ttwid 或被风控）");
         }
         try {
             JSONObject root = new JSONObject(body);
             if (root.optJSONObject("aweme_detail") == null) {
+                // 被内容策略过滤：服务端会给 filter_detail（如 story_25_filter = 限时日常）
+                JSONObject filter = root.optJSONObject("filter_detail");
+                if (filter != null) {
+                    throw new FilterException(filter.optString("filter_reason", "unknown"));
+                }
                 throw new Exception("网页版详情接口未返回 aweme_detail（status_code=" + root.optInt("status_code", -1) + "）");
             }
             return root;
+        } catch (FilterException fe) {
+            throw fe;
         } catch (Exception e) {
             if (e.getMessage() != null && e.getMessage().startsWith("网页版详情接口")) throw e;
             throw new Exception("网页版详情接口返回的不是 JSON：" + body.substring(0, Math.min(80, body.length())));

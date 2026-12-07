@@ -16,6 +16,8 @@ docs/小红书怎么本地解析.md
 docs/工程构建-无Gradle管线.md
 docs/开源-RELEASE说明.md
 docs/开源-解析原理.md
+docs/代码架构评审.md
+docs/代码评审-v0.5.4-终审（外部）.md
 
 # ===== 构建产物与密钥 =====
 app/build/
