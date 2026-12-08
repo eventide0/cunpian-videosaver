@@ -7,8 +7,9 @@
 - 抖音：视频短链、PC 链接、图文作品（图片 + 原声）、图文 + 视频剪辑作品（`/share/slides/`）、**「限时日常」（story，走 App 端签名接口）**
 - B站：BV 号（含裸 BV 号）、b23 短链
 - 小红书：视频笔记、图文笔记（全量图片）、实况照片（图 + 实况视频）；解析笔记链接须带 `xsec_token`（小红书 App / 网页的分享文本自带）
+- 小红书无水印：图片取原图档、视频取作者上传原稿，存下来的画面不带平台水印与作者昵称叠加（拿不到干净档时自动退回可下载的档位）
 - 多档清晰度：能取到的每一档单独成一项，标签只写实测宽高和文件体积，自己挑着下（抖音两档、小红书两档、B站公开最高档）
-- 每项独立下载，按钮上显示百分比进度，顶部有「已完成 X/Y · 进行中 Z · 失败 F」汇总
+- 每项独立下载；图片可「下载全部」一键批量存；按钮上显示百分比进度，顶部有「已完成 X/Y · 进行中 Z · 失败 F」汇总
 - 图片缩略图网格，点开全屏、左右滑动切换；结果区主项前置，历史面板支持点击标题收起 / 展开
 - 应用内检查更新：发现新版直接提示，一键跳浏览器下载安装
 - 「存文案到便签」：把作品文案通过系统分享交给便签 / 备忘录 App
@@ -17,12 +18,12 @@
 
 ## 下载
 
-到 [Releases 页面](https://github.com/eventide0/cunpian-videosaver/releases) 下载最新版本的 APK 安装即可。Android 8.0 以上。当前已发布版本：v0.5.35。
+到 [Releases 页面](https://github.com/eventide0/cunpian-videosaver/releases) 下载最新版本的 APK 安装即可。Android 8.0 以上。当前已发布版本：v0.5.39。
 
 | 用途 | 链接 |
 |---|---|
-| 附件直链（国内可通，不经过网页） | https://github.com/eventide0/cunpian-videosaver/releases/download/v0.5.35/cunpian-v0.5.35.apk |
-| 仓库内副本 | [apk/cunpian-v0.5.35.apk](apk/cunpian-v0.5.35.apk) |
+| 附件直链（国内可通，不经过网页） | https://github.com/eventide0/cunpian-videosaver/releases/download/v0.5.39/cunpian-v0.5.39.apk |
+| 仓库内副本 | [apk/cunpian-v0.5.39.apk](apk/cunpian-v0.5.39.apk) |
 
 APK 为 debug 签名，仅供个人使用。App 内置「检查更新」（设置面板里，或启动时自动检查），发现新版会提示并跳浏览器下载。
 

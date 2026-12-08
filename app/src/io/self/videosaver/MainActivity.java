@@ -54,6 +54,9 @@ public class MainActivity extends Activity {
     private TextView mDlSummary;
     // 下载队列统计（仅统计当前结果区点过的下载）
     private int mDlTotal, mDlDone, mDlFailed, mDlActive;
+    /** 下载序号：临时文件名与存盘名都带上它，避免「下载全部」并发时同一毫秒撞名
+     *  （撞名会让先完成的线程 finally 里 delete 掉另一个线程正要写 MediaStore 的临时文件 → ENOENT 失败）。 */
+    private final AtomicInteger mDlSeq = new AtomicInteger();
     private float mBlurPx = 40f;
     private static final Parser[] PARSERS = { new DouyinParser(), new BiliParser(), new XhsParser() };
     /** 解析请求序号：只认最后一次请求的回调，旧请求的结果直接丢弃（否则慢请求会覆盖新结果）。 */
@@ -489,14 +492,41 @@ public class MainActivity extends Activity {
             cap.setTextColor(getColor(R.color.text_tertiary));
             cap.setPadding(p, dp(2), p, dp(4));
             card.addView(cap, matchWrap());
-            card.addView(buildImageGrid(r, imgs), matchWrap());
+
+            final java.util.List<TextView> dlBtns = new java.util.ArrayList<>();
+            View grid = buildImageGrid(r, imgs, dlBtns);
+
+            // 一键下载全部：逐项触发（复用每张自己的进度按钮 + 顶部汇总），已在下/已存的跳过
+            if (imgs.size() > 1) {
+                TextView all = new TextView(this);
+                all.setText("⬇  下载全部 " + imgs.size() + " 张");
+                all.setTextSize(13f);
+                all.setGravity(Gravity.CENTER);
+                all.setTextColor(getColor(R.color.blue));
+                all.setPadding(0, dp(9), 0, dp(9));
+                all.setLayoutParams(matchWrap());
+                all.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        for (int i = 0; i < imgs.size() && i < dlBtns.size(); i++) {
+                            TextView b = dlBtns.get(i);
+                            String t = b.getText().toString();
+                            if (t.startsWith("✓") || t.startsWith("下载中")) continue;
+                            downloadDirectAsync(r.title, imgs.get(i), b);
+                        }
+                    }
+                });
+                card.addView(all, matchWrap());
+            }
+            card.addView(grid, matchWrap());
         }
 
         mResults.addView(card, matchWrap());
     }
 
-    /** 图片缩略图网格（3 列），纯 Java 异步加载，无第三方图片库。 */
-    private View buildImageGrid(final Parser.ParseResult r, final java.util.List<Parser.MediaItem> imgs) {
+    /** 图片缩略图网格（3 列），纯 Java 异步加载，无第三方图片库。
+     *  dlBtns 按 imgs 顺序收集每张的「下载」按钮，供「下载全部」批量触发复用。 */
+    private View buildImageGrid(final Parser.ParseResult r, final java.util.List<Parser.MediaItem> imgs,
+                                final java.util.List<TextView> dlBtns) {
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
         grid.setPadding(dp(10), dp(2), dp(10), dp(6));
@@ -535,6 +565,7 @@ public class MainActivity extends Activity {
                     @Override public void onClick(View v) { downloadDirectAsync(r.title, mi, dl); }
                 });
                 cell.addView(dl);
+                dlBtns.add(dl);
 
                 row.addView(cell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             }
@@ -971,12 +1002,13 @@ showUpdateBanner(fi);
         if (btn != null) dlStart(btn);
         new Thread(new Runnable() { @Override public void run() {
             File tmp = null;
+            final int seq = mDlSeq.incrementAndGet();   // 本次下载唯一序号（临时名/存盘名都用它，防并发撞名）
             final int[] lastPct = { -2 };
             try {
                 Map<String, String> h = new HashMap<>();
                 h.put("User-Agent", Http.MOBILE_UA);
                 if (mi.referer != null) h.put("Referer", mi.referer);
-                tmp = new File(getCacheDir(), "dl_src_" + System.currentTimeMillis() + "." + mi.ext);
+                tmp = new File(getCacheDir(), "dl_src_" + System.currentTimeMillis() + "_" + seq + "." + mi.ext);
                 Http.ProgressCallback cb = new Http.ProgressCallback() {
                     @Override public void onProgress(int percent, long done, long total) {
                         // 单连接续传，进度只前进不归零；按百分比节流
@@ -990,7 +1022,7 @@ showUpdateBanner(fi);
 
                 String safe = title.replaceAll("[\\\\/:*?\"<>|\\s]+", "_");
                 if (safe.length() > 60) safe = safe.substring(0, 60);
-                String fname = safe + "_" + System.currentTimeMillis() % 100000 + "." + mi.ext;
+                String fname = safe + "_" + System.currentTimeMillis() % 100000 + "_" + seq + "." + mi.ext;
                 String mime = "video/mp4";
                 if ("image".equals(mi.type)) mime = "image/jpeg";
                 else if ("audio".equals(mi.type)) mime = "audio/mpeg";

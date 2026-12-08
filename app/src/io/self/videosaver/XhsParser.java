@@ -139,8 +139,9 @@ public class XhsParser implements Parser {
         if (images != null && images.length() > 0) {
             JSONObject im0 = images.optJSONObject(0);
             if (im0 != null) {
-                String cu = https(im0.optString("url", ""));
-                if (cu.isEmpty()) cu = https(im0.optString("urlDefault", ""));
+                String cu = im0.optString("url", "");
+                if (cu.isEmpty()) cu = im0.optString("urlDefault", "");
+                cu = xhsCleanUrl(cu);   // 换 ci 原图（去水印）
                 r.cover = cu.isEmpty() ? null : cu;
             }
         }
@@ -155,57 +156,10 @@ public class XhsParser implements Parser {
         boolean gotVideo = false;
         java.util.List<int[]> tierDims = new java.util.ArrayList<>();
         if (video != null) {
-            JSONObject media = video.optJSONObject("media");
-            JSONObject stream = media != null ? media.optJSONObject("stream") : null;
-            JSONArray arr = stream != null ? stream.optJSONArray("h264") : null;
-            if (arr == null || arr.length() == 0) {
-                arr = stream != null ? stream.optJSONArray("h265") : null;   // h265 只做兜底（档位同分辨率）
-            }
-            if (arr != null && arr.length() > 0) {
-                // 收集带直链的档位，按像素从小到大插排；同分辨率只出第一条
-                java.util.List<JSONObject> tiers = new java.util.ArrayList<>();
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject e = arr.optJSONObject(i);
-                    if (e == null) continue;
-                    String u = https(e.optString("masterUrl", ""));
-                    if (u.isEmpty()) {
-                        JSONArray bak = e.optJSONArray("backupUrls");
-                        if (bak != null && bak.length() > 0) u = https(bak.optString(0, ""));
-                    }
-                    if (u.isEmpty()) continue;
-                    int pos = 0;
-                    while (pos < tiers.size()
-                            && (long) e.optInt("width", 0) * e.optInt("height", 0)
-                               >= (long) tiers.get(pos).optInt("width", 0) * tiers.get(pos).optInt("height", 0)) {
-                        pos++;
-                    }
-                    tiers.add(pos, e);
-                }
-                for (JSONObject e : tiers) {
-                    String vu = https(e.optString("masterUrl", ""));
-                    if (vu.isEmpty()) {
-                        JSONArray bak = e.optJSONArray("backupUrls");
-                        if (bak != null && bak.length() > 0) vu = https(bak.optString(0, ""));
-                        if (vu.isEmpty()) continue;
-                    }
-                    // 档位探测拿真实宽高/大小；探测失败用 SSR 自带宽高兜底
-                    int w = e.optInt("width", 0), hh = e.optInt("height", 0);
-                    Http.VideoInfo vi = null;
-                    try { vi = Http.probeVideo(vu, h, PROBE_HEAD_BYTES); } catch (Exception ignored) {}
-                    if (vi != null && vi.width > 0) { w = vi.width; hh = vi.height; }
-                    boolean dup = false;
-                    for (int[] d : tierDims) if (d[0] == w && d[1] == hh) { dup = true; break; }
-                    if (dup) continue;   // 同分辨率不重复摆
-                    String label = Http.tierLabel(w, hh, vi == null ? 0 : vi.bytes);
-                    Log.i("CunPian", "XHS TIER picked=" + label + " bytes=" + (vi == null ? 0 : vi.bytes)
-                            + " codec=" + (vi == null ? "-" : vi.codec));
-                    r.items.add(new Parser.MediaItem(label, vu, "video", "mp4", null));
-                    gotVideo = true;
-                    if (w > 0 && hh > 0) tierDims.add(new int[]{w, hh});
-                }
-            }
-
-            // 原画：originVideoKey 在 CDN 上裸取（hw → bd 依次试），宽高取 mediaV2 自带值
+            // 小红书视频优先 consumer.originVideoKey（作者上传原画，无平台水印）。
+            //   2026-12-08 真机实测同一条笔记：media.stream 720p masterUrl 带「刘俊」昵称+小红书 logo 水印，
+            //   originVideoKey 同分辨率(720x1280)却无水印(8.9M vs 2.7M)——旧逻辑按同分辨率去重把原画跳过了、
+            //   只留带水印的流。改为：有原画就用原画，拿不到才退回带水印的转码流兜底。
             JSONObject cons = video.optJSONObject("consumer");
             String originKey = cons != null ? cons.optString("originVideoKey", "").trim() : "";
             int ow = 0, oh = 0;
@@ -216,21 +170,74 @@ public class XhsParser implements Parser {
             }
             JSONObject mvv = mvObj != null ? mvObj.optJSONObject("video") : null;
             if (mvv != null) { ow = mvv.optInt("width", 0); oh = mvv.optInt("height", 0); }
-            if (!originKey.isEmpty() && originKey.contains("/") && ow > 0 && oh > 0) {
+            if (!originKey.isEmpty() && originKey.contains("/")) {
                 for (String host : ORIGIN_HOSTS) {
                     String u = host + "/" + originKey;
                     Http.VideoInfo vi = null;
                     try { vi = Http.probeVideo(u, h, PROBE_HEAD_BYTES); } catch (Exception ignored) {}
-                    if (vi == null || vi.bytes <= 0) continue;
-                    boolean dup = false;
-                    for (int[] d : tierDims) if (d[0] == ow && d[1] == oh) { dup = true; break; }
-                    if (!dup) {
-                        String label = Http.tierLabel(ow, oh, vi.bytes);
-                        r.items.add(new Parser.MediaItem(label, u, "video", "mp4", null));
-                        gotVideo = true;
-                        Log.i("CunPian", "XHS TIER origin=" + label + " bytes=" + vi.bytes);
+                    if (vi == null || vi.bytes <= 0) continue;   // 这台不可达，换下一台
+                    int w = ow, hh = oh;
+                    if (vi.width > 0) { w = vi.width; hh = vi.height; }
+                    // 原画 moov 常在文件尾，64KB 头探不到宽高时只标体积
+                    String label = (w > 0 && hh > 0)
+                            ? Http.tierLabel(w, hh, vi.bytes) : ("视频 " + Http.sizeText(vi.bytes));
+                    Log.i("CunPian", "XHS TIER origin=" + label + " bytes=" + vi.bytes + " codec=" + vi.codec);
+                    r.items.add(new Parser.MediaItem(label, u, "video", "mp4", null));
+                    gotVideo = true;
+                    break;   // 有原画即用，不再摆带水印的转码流
+                }
+            }
+
+            // 无可用原画才退回 media.stream 转码流（小红书这档带平台水印，仅作兜底）
+            if (!gotVideo) {
+                JSONObject media = video.optJSONObject("media");
+                JSONObject stream = media != null ? media.optJSONObject("stream") : null;
+                JSONArray arr = stream != null ? stream.optJSONArray("h264") : null;
+                if (arr == null || arr.length() == 0) {
+                    arr = stream != null ? stream.optJSONArray("h265") : null;   // h265 只做兜底（档位同分辨率）
+                }
+                if (arr != null && arr.length() > 0) {
+                    // 收集带直链的档位，按像素从小到大插排；同分辨率只出第一条
+                    java.util.List<JSONObject> tiers = new java.util.ArrayList<>();
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject e = arr.optJSONObject(i);
+                        if (e == null) continue;
+                        String u = https(e.optString("masterUrl", ""));
+                        if (u.isEmpty()) {
+                            JSONArray bak = e.optJSONArray("backupUrls");
+                            if (bak != null && bak.length() > 0) u = https(bak.optString(0, ""));
+                        }
+                        if (u.isEmpty()) continue;
+                        int pos = 0;
+                        while (pos < tiers.size()
+                                && (long) e.optInt("width", 0) * e.optInt("height", 0)
+                                   >= (long) tiers.get(pos).optInt("width", 0) * tiers.get(pos).optInt("height", 0)) {
+                            pos++;
+                        }
+                        tiers.add(pos, e);
                     }
-                    break;   // 第一台可达主机即用
+                    for (JSONObject e : tiers) {
+                        String vu = https(e.optString("masterUrl", ""));
+                        if (vu.isEmpty()) {
+                            JSONArray bak = e.optJSONArray("backupUrls");
+                            if (bak != null && bak.length() > 0) vu = https(bak.optString(0, ""));
+                            if (vu.isEmpty()) continue;
+                        }
+                        // 档位探测拿真实宽高/大小；探测失败用 SSR 自带宽高兜底
+                        int w = e.optInt("width", 0), hh = e.optInt("height", 0);
+                        Http.VideoInfo vi = null;
+                        try { vi = Http.probeVideo(vu, h, PROBE_HEAD_BYTES); } catch (Exception ignored) {}
+                        if (vi != null && vi.width > 0) { w = vi.width; hh = vi.height; }
+                        boolean dup = false;
+                        for (int[] d : tierDims) if (d[0] == w && d[1] == hh) { dup = true; break; }
+                        if (dup) continue;   // 同分辨率不重复摆
+                        String label = Http.tierLabel(w, hh, vi == null ? 0 : vi.bytes);
+                        Log.i("CunPian", "XHS TIER stream(带水印兜底)=" + label + " bytes=" + (vi == null ? 0 : vi.bytes)
+                                + " codec=" + (vi == null ? "-" : vi.codec));
+                        r.items.add(new Parser.MediaItem(label, vu, "video", "mp4", null));
+                        gotVideo = true;
+                        if (w > 0 && hh > 0) tierDims.add(new int[]{w, hh});
+                    }
                 }
             }
         }
@@ -247,8 +254,9 @@ public class XhsParser implements Parser {
                 JSONObject lp = (lpv instanceof JSONObject) ? (JSONObject) lpv : null;
                 boolean live = lp != null || Boolean.TRUE.equals(lpv);
                 if (live) liveCount++;
-                String iu = https(im.optString("url", ""));
-                if (iu.isEmpty()) iu = https(im.optString("urlDefault", ""));
+                String iu = im.optString("url", "");
+                if (iu.isEmpty()) iu = im.optString("urlDefault", "");
+                iu = xhsCleanUrl(iu);   // 换 ci 原图（去水印）
                 if (!iu.isEmpty()) {
                     r.items.add(new Parser.MediaItem("图片 " + (i + 1), iu, "image", "jpg", null));
                 }
@@ -332,6 +340,26 @@ public class XhsParser implements Parser {
             if (bak != null && bak.length() > 0 && !bak.optString(0, "").isEmpty()) return s;
         }
         return null;
+    }
+
+    /** webpic 处理档（sns-webpic-qc.xhscdn.com/{日期}/{sign}/[前缀/]imageId!处理档）是服务端处理过的展示图：
+     *  会在底部烧进「小红书」白色 Logo 水印，且直链带小时签名限时（过期即 403）。
+     *  换 ci.xiaohongshu.com 原图档（永久、无水印）：取路径里 {日期}/{sign}/ 之后、'!' 之前那一段
+     *  整体当资源路径——**必须保留 spectrum/ 或 notes_pre_post/ 前缀**，只留裸 id 会 404。
+     *  2026-12-08 真机实测：spectrum 图 `ci/{id}`=404、`ci/spectrum/{id}`=200；裸 id 图 `ci/{id}`=200。
+     *  ci 裸取默认回 HEIC，必须带 ?imageView2/2/format/jpg 强制 JPEG（App 用 BitmapFactory 解码 + 存 .jpg）。
+     *  路径不像 webpic（无 {日期}/{sign}/ 结构）时原样返回，别硬拼成坏链。 */
+    private static final Pattern WEBPIC_RES = Pattern.compile("://[^/]+/\\d{10,14}/[0-9a-fA-F]{16,}/([^!]+)");
+    private static String xhsCleanUrl(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        if (raw.contains("ci.xiaohongshu.com")) return https(raw);
+        Matcher m = WEBPIC_RES.matcher(raw);
+        if (!m.find()) return https(raw);
+        String res = m.group(1).trim();
+        int cut = res.indexOf('"'); if (cut >= 0) res = res.substring(0, cut);   // 防 JSON 残留截断
+        int sp = res.indexOf(' ');  if (sp >= 0) res = res.substring(0, sp);
+        if (res.isEmpty()) return https(raw);
+        return "https://ci.xiaohongshu.com/" + res + "?imageView2/2/format/jpg";
     }
 
     /** targetSdk 34 默认禁 cleartext：小红书 CDN 全线支持 https，http:// 一律升级（2026-12-05 实测 200/206）。 */
