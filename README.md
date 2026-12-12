@@ -18,12 +18,12 @@
 
 ## 下载
 
-到 [Releases 页面](https://github.com/eventide0/cunpian-videosaver/releases) 下载最新版本的 APK 安装即可。Android 8.0 以上。当前已发布版本：v0.5.39。
+到 [Releases 页面](https://github.com/eventide0/cunpian-videosaver/releases) 下载最新版本的 APK 安装即可。Android 8.0 以上。当前已发布版本：v0.5.40。
 
 | 用途 | 链接 |
 |---|---|
-| 附件直链（国内可通，不经过网页） | https://github.com/eventide0/cunpian-videosaver/releases/download/v0.5.39/cunpian-v0.5.39.apk |
-| 仓库内副本 | [apk/cunpian-v0.5.39.apk](apk/cunpian-v0.5.39.apk) |
+| 附件直链（国内可通，不经过网页） | https://github.com/eventide0/cunpian-videosaver/releases/download/v0.5.40/cunpian-v0.5.40.apk |
+| 仓库内副本 | [apk/cunpian-v0.5.40.apk](apk/cunpian-v0.5.40.apk) |
 
 APK 为 debug 签名，仅供个人使用。App 内置「检查更新」（设置面板里，或启动时自动检查），发现新版会提示并跳浏览器下载。
 

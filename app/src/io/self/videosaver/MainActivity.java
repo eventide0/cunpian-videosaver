@@ -173,7 +173,7 @@ public class MainActivity extends Activity {
         String shared = it.getStringExtra(Intent.EXTRA_TEXT);
         if (shared == null || shared.trim().isEmpty()) return;
         String text = shared.trim();
-        Log.i(TAG, "PARSE_START " + text);
+        Log.i(TAG, "PARSE_START " + Text.escapeNonAscii(text));
         mInput.setText(text);
         parseAsync(text);
     }
@@ -327,7 +327,10 @@ public class MainActivity extends Activity {
 
     // ---------- 解析流程 ----------
 
-    private void parseAsync(final String text) {
+    private void parseAsync(final String raw) {
+        // 匹配与解析统一走规整后的文本：全角点 / 零宽空格这类「看不见的字符」会把
+        // contains("b23.tv") 直接判假，最后只能报「没有匹配的解析器」，用户无从下手。
+        final String text = Text.norm(raw);
         final int seq = mParseSeq.incrementAndGet();
         mResults.removeAllViews();
         resetDlSummary();
@@ -355,7 +358,11 @@ public class MainActivity extends Activity {
                     catch (Exception e) { err = e.getMessage() != null ? e.getMessage() : e.toString(); }
                 }
             }
-            if (r == null && err == null) err = "没有匹配的解析器（支持抖音 / B站 / 小红书）";
+            if (r == null && err == null) {
+                err = "没有匹配的解析器（支持抖音 / B站 / 小红书）";
+                // 打不出原因时至少留下证据：把不可见字符转成 U+XXXX，下次照日志就能定位
+                Log.i(TAG, "PARSE_NOMATCH len=" + text.length() + " text=" + Text.escapeNonAscii(text));
+            }
             final Parser.ParseResult fr = r;
             final String ferr = err;
             runOnUiThread(new Runnable() { @Override public void run() {

@@ -50,8 +50,9 @@ public class XhsParser implements Parser {
 
     @Override
     public boolean match(String url) {
-        return url.contains("xiaohongshu.com") || url.contains("xhslink.com")
-                || url.contains("xhslink.cn");
+        String s = url.toLowerCase(java.util.Locale.ROOT);
+        return s.contains("xiaohongshu.com") || s.contains("xhslink.com")
+                || s.contains("xhslink.cn");
     }
 
     @Override

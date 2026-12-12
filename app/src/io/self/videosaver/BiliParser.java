@@ -20,7 +20,9 @@ public class BiliParser implements Parser {
     public boolean match(String url) {
         // 坑（2026-12-03 实测）：B 站 App 分享出来的有时就是光秃秃一个 BV 号（不带网址），
         // 只认 bilibili.com / b23.tv 会报「没有匹配的解析器」→ 裸 BV 号也认。
-        return url.contains("bilibili.com") || url.contains("b23.tv") || BV.matcher(url).find();
+        // 域名大小写不敏感：用户手打 B23.TV 也该认（2026-12-12）。
+        String s = url.toLowerCase(java.util.Locale.ROOT);
+        return s.contains("bilibili.com") || s.contains("b23.tv") || BV.matcher(url).find();
     }
 
     @Override
@@ -31,7 +33,7 @@ public class BiliParser implements Parser {
         h.put("Referer", "https://www.bilibili.com/");
 
         // b23.tv 短链 → 最终链接
-        if (url.contains("b23.tv")) url = Http.resolveRedirects(url, h, 5);
+        if (url.toLowerCase(java.util.Locale.ROOT).contains("b23.tv")) url = Http.resolveRedirects(url, h, 5);
         Matcher m = BV.matcher(url);
         if (!m.find()) throw new Exception("链接里没找到 BV 号");
         String bvid = m.group(1);

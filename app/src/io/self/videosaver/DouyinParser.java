@@ -35,7 +35,8 @@ public class DouyinParser implements Parser {
 
     @Override
     public boolean match(String url) {
-        return url.contains("douyin.com") || url.contains("iesdouyin.com");
+        String s = url.toLowerCase(java.util.Locale.ROOT);
+        return s.contains("douyin.com") || s.contains("iesdouyin.com");
     }
 
     @Override
